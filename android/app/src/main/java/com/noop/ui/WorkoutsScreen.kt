@@ -1666,9 +1666,11 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
             }
 
             // Fork: per-interval splits, when this workout was recorded with an interval program.
+            // Fork (Rick): not on indoor track runs, where steps have no distance of their own.
             val splitsCtx = LocalContext.current
             val hasIntervalSplits = remember(row.startTs) {
-                com.noop.intervals.IntervalSplitStore.load(splitsCtx, row.startTs) != null
+                com.noop.intervals.IntervalSplitStore.load(splitsCtx, row.startTs) != null &&
+                    com.noop.intervals.IndoorLapStore.load(splitsCtx, row.startTs) == null
             }
             if (hasIntervalSplits) {
                 CardDivider()
