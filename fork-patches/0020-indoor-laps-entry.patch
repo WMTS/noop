@@ -1,0 +1,390 @@
+diff --git a/android/app/src/main/java/com/noop/intervals/IndoorFix.kt b/android/app/src/main/java/com/noop/intervals/IndoorFix.kt
+new file mode 100644
+index 0000000..1824d9f
+--- /dev/null
++++ b/android/app/src/main/java/com/noop/intervals/IndoorFix.kt
+@@ -0,0 +1,43 @@
++package com.noop.intervals
++
++import android.content.Context
++
++/**
++ * Fork addition (Rick): interval split distances for indoor track runs.
++ *
++ * Indoor laps are entered when the run ends (the phone is in a pocket, so nobody taps a Lap button), which
++ * leaves every interval step with no distance of its own. This shares the confirmed distance out over the
++ * steps by time, with walk, rest and cool-down steps counted at about half running speed, and any time
++ * outside the program (a jog after it finished) counted at running speed. Used when the run ends and when
++ * the lap count is corrected later. Pure apart from [applyToSaved]; unit-tested.
++ */
++object IndoorSplitFill {
++    /** Walk-type steps cover about this share of a run step's distance per minute. */
++    const val WALK_WEIGHT = 0.55
++
++    fun fill(splits: List<IntervalSplit>, totalM: Double, workoutDurationS: Double?): List<IntervalSplit> {
++        if (splits.isEmpty() || totalM <= 0) return splits
++        val weights = splits.map { it.durationS * (if (it.kind.isEffort) 1.0 else WALK_WEIGHT) }
++        val coveredS = splits.sumOf { it.durationS }.toDouble()
++        val restS = ((workoutDurationS ?: coveredS) - coveredS).coerceAtLeast(0.0)
++        val sum = weights.sum() + restS
++        if (sum <= 0) return splits
++        return splits.mapIndexed { i, s -> s.copy(distanceM = totalM * weights[i] / sum) }
++    }
++
++    /** True when the steps' distances do not add up to the run's distance (within 5%). */
++    fun needsFill(splits: List<IntervalSplit>, totalM: Double): Boolean {
++        if (splits.isEmpty() || totalM <= 0) return false
++        val sum = splits.sumOf { it.distanceM ?: 0.0 }
++        return sum < totalM * 0.95 || sum > totalM * 1.05
++    }
++
++    /** Fill the saved splits of the indoor workout that started at [startTs] (seconds), when they need it. */
++    fun applyToSaved(ctx: Context, startTs: Long, totalM: Double?, workoutDurationS: Double?, force: Boolean = false) {
++        val total = totalM ?: return
++        if (IndoorLapStore.load(ctx, startTs) == null) return
++        val rec = IntervalSplitStore.load(ctx, startTs) ?: return
++        if (!force && !needsFill(rec.splits, total)) return
++        IntervalSplitStore.save(ctx, rec.copy(splits = fill(rec.splits, total, workoutDurationS)))
++    }
++}
+diff --git a/android/app/src/main/java/com/noop/intervals/IndoorTrack.kt b/android/app/src/main/java/com/noop/intervals/IndoorTrack.kt
+index a8e2287..1ca4d22 100644
+--- a/android/app/src/main/java/com/noop/intervals/IndoorTrack.kt
++++ b/android/app/src/main/java/com/noop/intervals/IndoorTrack.kt
+@@ -217,7 +217,7 @@ object IndoorLapSession {
+         _state.value = State(active = true, workoutStartMs = workoutStartMs, track = track)
+         persist(ctx)
+         cues = IntervalCues(ctx).also { it.open() }
+-        IndoorLapNotifier.show(ctx, _state.value)
++        // Fork (Rick): no Lap notification at the start; laps are entered when the run ends.
+     }
+ 
+     /** Bring the session back after Android killed the app mid-run (the workout itself is restored too). */
+@@ -258,7 +258,15 @@ object IndoorLapSession {
+         return true
+     }
+ 
++    /** Change the End-screen count by [delta], reading the current value at the moment of the press. */
++    @Synchronized
++    fun adjustFinalCount(delta: Int) {
++        val s = _state.value
++        if (s.active) _state.value = s.copy(finalCount = ((s.finalCount ?: s.taps.size) + delta).coerceIn(0, 999))
++    }
++
+     /** The lap count chosen on the End screen (null = the number of taps). */
++    @Synchronized
+     fun setFinalCount(count: Int?) {
+         val s = _state.value
+         if (s.active) _state.value = s.copy(finalCount = count?.coerceIn(0, 999))
+diff --git a/android/app/src/main/java/com/noop/ui/AppChangelog.kt b/android/app/src/main/java/com/noop/ui/AppChangelog.kt
+index dcbc338..c2dbb16 100644
+--- a/android/app/src/main/java/com/noop/ui/AppChangelog.kt
++++ b/android/app/src/main/java/com/noop/ui/AppChangelog.kt
+@@ -40,13 +40,13 @@ object AppChangelog {
+         // Fork (Rick): what NOOP Runner adds, and how its numbers are worked out. Not a version bump, so the
+         // sheet does not pop up by itself; it sits at the top of Settings > What's new.
+         Release(
+-            version = "Runner build 19",
++            version = "Runner build 20",
+             title = "NOOP Runner: running features and how they are calculated",
+             date = "November 2026",
+             items = listOf(
+                 "Interval timer. Warm-up, work and rest blocks, rounds, sets and cool-down, with saved programs and presets (Tabata, HIIT, run/walk 4:1, 6:1, 8:1, pyramid). Pick repetitions when you start (∞ repeats until you stop). Voice, beeps, a 3-2-1 countdown, phone vibration and a strap buzz call each change, and it keeps running with the screen off. More > Intervals.",
+                 "Run with intervals. Attach a program when you start a workout or mid-run. Each step's time, distance, pace and average and max heart rate are saved and shown on the workout.",
+-                "Indoor track mode. For runs and walks, choose Outdoor (GPS) or Indoor track when you start. Indoor turns GPS off; save your track once as laps per mile (or metres per lap), tap the big Lap button each time you pass your start line (it is in your notifications too, for the lock screen), and fix the lap count when you end. Distance is laps x lap length, and it feeds pace, calories, shoe miles, splits and Health Connect, which also gets each timed lap. A tap within 10 seconds of the last lap is ignored as a double tap; an interval step that ends mid-lap gets its part lap estimated from time.",
++                "Indoor track mode. For runs and walks, choose Outdoor (GPS) or Indoor track when you start. Indoor turns GPS off; save your track once as laps per mile (or metres per lap), keep your phone in your pocket, and type the number of laps when you press End (- and + nudge it). Got it wrong? Edit laps on the saved workout and the distance, pace, calories, shoe miles and interval splits all update. Distance is laps x lap length; with intervals, it is shared over the steps by time, walk and rest steps at about half running pace. It feeds Health Connect too.",
+                 "Strava. Settings > Strava connects your own Strava account: paste the Client ID and Client Secret of a Strava API app (yours, or a friend's that allows 10 athletes; Strava requires a subscription for whoever creates it), tap Connect and approve. Workouts then upload when you press End, as a TCX file with heart rate, laps and the route, and an upload that fails for lack of signal retries later. Choose which workout types go, and whether to keep them off followers' feeds; Strava does not let apps make an activity private, so your Strava privacy setting applies. Keys and sign-in stay encrypted on your phone and carry over through updates.",
+                 "Send to Strava and Export TCX. Every saved workout has both buttons, so older runs can go too, and the TCX file also works with Strava's website upload, Garmin Connect and others.",
+                 "Chest strap for workouts. Pair any Bluetooth chest strap (Polar H10, H9, H7, Verity Sense, Garmin HRM, Wahoo TICKR and others) in Devices, pick it in Settings > Chest strap for workouts, and it connects only during workouts while your WHOOP stays connected for sleep and recovery. While the strap is sending, the workout's heart rate, HR alert and interval splits use it; if it drops out for 5 seconds the WHOOP takes over. Test connection checks it before a run.",
+@@ -66,7 +66,7 @@ object AppChangelog {
+                 "Health Connect. Workouts share their interval segments or track laps, and active calories, as well as distance and heart rate. GPS routes are not shared.",
+                 "Indigo theme and a runner's Today. An Indigo preset with a ribbed dark backdrop and hex entry for any accent; Today has a Start workout card, and the finished workout opens when you press End.",
+                 "Each workout says how it was worked out. Workouts recorded in NOOP Runner list where their distance, calories and zones came from, in a How these numbers were worked out section.",
+-                "Version and updates. The version in About ends in the NOOP Runner build number (for example 12.1.0-runner.19), and Check for updates compares it with the newest NOOP Runner build on GitHub rather than with the original NOOP.",
++                "Version and updates. The version in About ends in the NOOP Runner build number (for example 12.1.0-runner.20), and Check for updates compares it with the newest NOOP Runner build on GitHub rather than with the original NOOP.",
+             ),
+         ),
+         Release(
+diff --git a/android/app/src/main/java/com/noop/ui/AppViewModel.kt b/android/app/src/main/java/com/noop/ui/AppViewModel.kt
+index d871a6d..3d81f44 100644
+--- a/android/app/src/main/java/com/noop/ui/AppViewModel.kt
++++ b/android/app/src/main/java/com/noop/ui/AppViewModel.kt
+@@ -1711,6 +1711,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
+         }
+     }
+ 
++    /**
++     * Fork (Rick): correct an indoor track workout's lap count after it was saved. Updates the laps, the
++     * distance, the interval split distances, calories (ACSM, from the new distance) and the shoe's miles.
++     */
++    fun forkSetIndoorLaps(row: WorkoutRow, count: Int, onResult: (String) -> Unit) {
++        viewModelScope.launch {
++            val msg = withContext(Dispatchers.IO) {
++                runCatching {
++                    val rec = com.noop.intervals.IndoorLapStore.load(appContext, row.startTs)
++                        ?: return@runCatching "This workout has no indoor laps."
++                    val newRec = rec.copy(count = count)
++                    com.noop.intervals.IndoorLapStore.save(appContext, row.startTs, newRec)
++                    val meters = newRec.meters
++                    com.noop.intervals.IndoorSplitFill.applyToSaved(appContext, row.startTs, meters, row.durationS, force = true)
++                    val splits = com.noop.intervals.IntervalSplitStore.load(appContext, row.startTs)?.splits.orEmpty()
++                    val est = com.noop.intervals.RunCalories.estimate(
++                        sport = row.sport, distanceM = meters, durationS = row.durationS ?: (row.endTs - row.startTs).toDouble(),
++                        weightKg = profileStore.weightKg, splits = splits,
++                    )
++                    val newRow = row.copy(distanceM = meters, energyKcal = est?.grossKcal ?: row.energyKcal)
++                    repository.upsertWorkouts(listOf(newRow))
++                    com.noop.intervals.ShoeStore.onRunEdited(appContext, row.startTs, row.startTs, meters)
++                    "Saved $count laps. Close and reopen this workout to see the new distance and calories."
++                }.getOrElse { "Couldn't save: ${it.message}" }
++            }
++            onResult(msg)
++        }
++    }
++
+     /** Fork: "Send to Strava" on a saved workout. */
+     fun forkSendToStrava(row: WorkoutRow, onResult: (String) -> Unit) {
+         viewModelScope.launch {
+@@ -1960,6 +1989,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
+         else null
+         // Fork (Rick): for runs and walks with a distance, cost energy from distance + time (ACSM), per
+         // interval step when there are splits, instead of heart rate alone. Falls back to the HR estimate.
++        // Fork (Rick): indoor laps are entered at the end, so share that distance over the interval steps.
++        if (!w.gpsEnabled) runCatching {
++            com.noop.intervals.IndoorSplitFill.applyToSaved(appContext, w.startMs / 1000, distanceM, activeDurationMs / 1000.0)
++        }
+         val forkFoot = com.noop.intervals.RunCalories.estimate(
+             sport = w.sport.name,
+             distanceM = distanceM.takeIf { it > 0 },
+diff --git a/android/app/src/main/java/com/noop/ui/IndoorTrackComponents.kt b/android/app/src/main/java/com/noop/ui/IndoorTrackComponents.kt
+index 4c496c2..a52bdf7 100644
+--- a/android/app/src/main/java/com/noop/ui/IndoorTrackComponents.kt
++++ b/android/app/src/main/java/com/noop/ui/IndoorTrackComponents.kt
+@@ -76,7 +76,7 @@ internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, t
+                 TextButton(onClick = onPickTrack) { Text(if (track != null) "Change" else "Add") }
+             }
+             Text(
+-                "GPS stays off. Tap Lap each time you pass your start line; you can fix the count when you end.",
++                "GPS stays off. Count your laps and enter the number when you press End; you can fix it later from the saved workout.",
+                 style = NoopType.footnote, color = Palette.textTertiary,
+             )
+         }
+@@ -217,6 +217,20 @@ internal fun IndoorTrackEditorDialog(
+ 
+ // MARK: - Live workout
+ 
++/** Fork (Rick): during an indoor run, a one-line reminder that laps are entered at the end. */
++@Composable
++internal fun IndoorLapNote(workoutStartMs: Long) {
++    val context = LocalContext.current
++    LaunchedEffect(workoutStartMs) { IndoorLapSession.restoreIfNeeded(context) }
++    val s by IndoorLapSession.state.collectAsState()
++    if (!s.active || s.workoutStartMs != workoutStartMs) return
++    Text(
++        "Indoor track: ${s.track?.name ?: "track"}, ${s.track?.lengthLabel() ?: ""}. Enter your laps when you press End.",
++        style = NoopType.subhead, color = Palette.textSecondary,
++        modifier = Modifier.fillMaxWidth(),
++    )
++}
++
+ /** Laps, distance, last lap and pace, with a big Lap button. Only for the indoor workout in progress. */
+ @Composable
+ internal fun IndoorLapPanel(workoutStartMs: Long, activeElapsedS: Long) {
+@@ -260,7 +274,11 @@ internal fun IndoorLapPanel(workoutStartMs: Long, activeElapsedS: Long) {
+     }
+ }
+ 
+-/** On the End prompt: the lap count, with - and + to fix a missed or extra tap. */
++/**
++ * On the End prompt: type the number of laps (or nudge it with - and +). Fork (Rick): laps are entered here
++ * rather than tapped during the run. The +/- buttons read the live count on each press, so quick presses
++ * are never lost.
++ */
+ @Composable
+ internal fun IndoorEndAdjust(workoutStartMs: Long) {
+     val context = LocalContext.current
+@@ -269,24 +287,35 @@ internal fun IndoorEndAdjust(workoutStartMs: Long) {
+     val track = s.track ?: return
+     val count = s.finalCount ?: s.laps
+     val unit = UnitPrefs.distanceSystem(context)
++    var text by remember(workoutStartMs) { mutableStateOf(if (count > 0) count.toString() else "") }
++    // Keep the box in step when - or + changes the count.
++    LaunchedEffect(count) { if ((text.toIntOrNull() ?: 0) != count) text = if (count > 0) count.toString() else "" }
+     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 12.dp)) {
+-        Text("Laps", style = NoopType.headline, color = Palette.textPrimary)
+-        Row(verticalAlignment = Alignment.CenterVertically) {
+-            OutlinedButton(onClick = { IndoorLapSession.setFinalCount((count - 1).coerceAtLeast(0)) }) {
++        Text("Laps on ${track.name.ifBlank { "the track" }}", style = NoopType.headline, color = Palette.textPrimary)
++        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++            OutlinedButton(onClick = { IndoorLapSession.adjustFinalCount(-1) }) {
+                 Text("-", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+             }
+-            Text(
+-                "$count",
+-                fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Palette.textPrimary,
+-                modifier = Modifier.padding(horizontal = 20.dp),
++            OutlinedTextField(
++                value = text,
++                onValueChange = { v ->
++                    text = v.filter(Char::isDigit).take(3)
++                    IndoorLapSession.setFinalCount(text.toIntOrNull() ?: 0)
++                },
++                placeholder = { Text("0") },
++                singleLine = true,
++                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Palette.textPrimary),
++                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
++                modifier = Modifier.width(110.dp),
+             )
+-            OutlinedButton(onClick = { IndoorLapSession.setFinalCount(count + 1) }) {
++            OutlinedButton(onClick = { IndoorLapSession.adjustFinalCount(1) }) {
+                 Text("+", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+             }
+         }
+         Text(
+             "= " + UnitFormatter.distanceFromMeters(count * track.lapMeters, unit) +
+-                if (count != s.laps) " (you tapped ${s.laps})" else "",
++                (if (s.laps > 0 && count != s.laps) " (you tapped ${s.laps})" else "") +
++                " at ${track.lengthLabel()}",
+             style = NoopType.subhead, color = Palette.textSecondary,
+         )
+     }
+@@ -296,13 +325,50 @@ internal fun IndoorEndAdjust(workoutStartMs: Long) {
+ 
+ /** Lap count, track, fastest and average lap, and each lap's time. */
+ @Composable
+-internal fun IndoorLapsSection(startTs: Long, divider: @Composable () -> Unit) {
++internal fun IndoorLapsSection(
++    startTs: Long,
++    onSetLaps: ((Int, (String) -> Unit) -> Unit)? = null,
++    divider: @Composable () -> Unit,
++) {
+     val context = LocalContext.current
+-    val r = remember(startTs) { IndoorLapStore.load(context, startTs) } ?: return
++    var rev by remember { mutableIntStateOf(0) }
++    val r = remember(startTs, rev) { IndoorLapStore.load(context, startTs) } ?: return
+     val unit = UnitPrefs.distanceSystem(context)
++    var editing by remember { mutableStateOf(false) }
++    var msg by remember { mutableStateOf<String?>(null) }
++    // Fork (Rick): fix the lap count after the run; distance, pace, calories, shoe miles and splits follow.
++    if (editing && onSetLaps != null) {
++        var text by remember { mutableStateOf(r.count.toString()) }
++        val n = text.toIntOrNull()
++        AlertDialog(
++            onDismissRequest = { editing = false },
++            title = { Text("Laps on ${r.trackName.ifBlank { "the track" }}") },
++            text = {
++                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                    OutlinedTextField(
++                        value = text, onValueChange = { text = it.filter(Char::isDigit).take(3) },
++                        singleLine = true, label = { Text("Laps") },
++                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
++                    )
++                    if (n != null) Text("= " + UnitFormatter.distanceFromMeters(n * r.lapMeters, unit), style = NoopType.subhead, color = Palette.textSecondary)
++                }
++            },
++            confirmButton = {
++                Button(enabled = n != null && n > 0, onClick = {
++                    editing = false
++                    onSetLaps(n ?: r.count) { m -> msg = m; rev++ }
++                }) { Text("Save") }
++            },
++            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
++        )
++    }
+     divider()
+     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+-        Text("Laps", style = NoopType.subhead, color = Palette.textPrimary)
++        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
++            Text("Laps", style = NoopType.subhead, color = Palette.textPrimary, modifier = Modifier.weight(1f))
++            if (onSetLaps != null) TextButton(onClick = { editing = true }) { Text("Edit laps") }
++        }
++        msg?.let { Text(it, style = NoopType.footnote, color = Palette.accent) }
+         val length = if (r.lapsPerMile != null) "${IndoorLaps.trim(r.lapsPerMile)} laps per mile" else "${r.lapMeters.toInt()} m per lap"
+         Text(
+             "${r.count} laps on ${r.trackName.ifBlank { "the track" }} ($length) = ${UnitFormatter.distanceFromMeters(r.meters, unit)}",
+diff --git a/android/app/src/main/java/com/noop/ui/LiveWorkoutScreen.kt b/android/app/src/main/java/com/noop/ui/LiveWorkoutScreen.kt
+index 7c2d446..19753e2 100644
+--- a/android/app/src/main/java/com/noop/ui/LiveWorkoutScreen.kt
++++ b/android/app/src/main/java/com/noop/ui/LiveWorkoutScreen.kt
+@@ -179,8 +179,8 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
+                 )
+             }
+ 
+-            // Fork: indoor track laps (big Lap button), when this is an indoor track run.
+-            IndoorLapPanel(workoutStartMs = w.startMs, activeElapsedS = elapsedS.toLong())
++            // Fork: indoor track runs enter laps at the end (phone in a pocket), so only a reminder shows here.
++            IndoorLapNote(workoutStartMs = w.startMs)
+             // Fork: interval timer attached to this workout (or a button to add one mid-run).
+             IntervalRunPanel(workoutStartMs = w.startMs, workoutPaused = w.pausedAtMs != null)
+             HrCapStatusLine(workoutStartMs = w.startMs)
+diff --git a/android/app/src/main/java/com/noop/ui/RunnerHrComponents.kt b/android/app/src/main/java/com/noop/ui/RunnerHrComponents.kt
+index 87c6ea3..7285507 100644
+--- a/android/app/src/main/java/com/noop/ui/RunnerHrComponents.kt
++++ b/android/app/src/main/java/com/noop/ui/RunnerHrComponents.kt
+@@ -167,7 +167,7 @@ internal fun RunnerMethodNote(row: com.noop.data.WorkoutRow, divider: @Composabl
+         if (laps != null) {
+             add(
+                 "Distance: ${laps.count} laps on ${laps.trackName.ifBlank { "the track" }} times its lap length " +
+-                    "(${laps.lapMeters.toInt()} m), counted with the Lap button and confirmed when you ended. GPS was off.",
++                    "(${laps.lapMeters.toInt()} m), entered when you ended (or edited since). GPS was off.",
+             )
+         }
+         if (method.gpsDistance) {
+diff --git a/android/app/src/main/java/com/noop/ui/WorkoutsScreen.kt b/android/app/src/main/java/com/noop/ui/WorkoutsScreen.kt
+index b8b3a91..0ab899b 100644
+--- a/android/app/src/main/java/com/noop/ui/WorkoutsScreen.kt
++++ b/android/app/src/main/java/com/noop/ui/WorkoutsScreen.kt
+@@ -1684,7 +1684,7 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
+             // Fork: elevation gain, when it was recorded for this workout.
+             WorkoutElevationSection(row.startTs) { CardDivider() }
+             // Fork: laps of an indoor track run.
+-            IndoorLapsSection(row.startTs) { CardDivider() }
++            IndoorLapsSection(row.startTs, onSetLaps = { n, done -> vm.forkSetIndoorLaps(row, n, done) }) { CardDivider() }
+             // Fork: where this workout's distance, calories and zones came from.
+             RunnerMethodNote(row) { CardDivider() }
+             // Fork: time below / in / above the heart-rate alert range.
+diff --git a/android/app/src/test/java/com/noop/intervals/IndoorSplitFillTest.kt b/android/app/src/test/java/com/noop/intervals/IndoorSplitFillTest.kt
+new file mode 100644
+index 0000000..095225c
+--- /dev/null
++++ b/android/app/src/test/java/com/noop/intervals/IndoorSplitFillTest.kt
+@@ -0,0 +1,32 @@
++package com.noop.intervals
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class IndoorSplitFillTest {
++    private fun split(i: Int, kind: StepKind, s: Int, d: Double? = 0.0) =
++        IntervalSplit(index = i, kind = kind, name = kind.label, round = 0, set = 0, durationS = s, distanceM = d, avgHr = null, maxHr = null)
++
++    @Test fun runWalkSharesByTimeWithWalkAtHalfPace() {
++        val sp = listOf(split(0, StepKind.WORK, 240), split(1, StepKind.REST, 60))
++        // weights 240 and 33; total 2730 m.
++        val f = IndoorSplitFill.fill(sp, 2730.0, 300.0)
++        assertEquals(2400.0, f[0].distanceM!!, 1e-6)
++        assertEquals(330.0, f[1].distanceM!!, 1e-6)
++    }
++
++    @Test fun timeOutsideTheProgramKeepsItsShare() {
++        val sp = listOf(split(0, StepKind.WORK, 300))
++        val f = IndoorSplitFill.fill(sp, 2000.0, 600.0)
++        assertEquals(1000.0, f[0].distanceM!!, 1e-6)
++    }
++
++    @Test fun needsFillWhenStepsDoNotAddUp() {
++        val zeros = listOf(split(0, StepKind.WORK, 240), split(1, StepKind.REST, 60))
++        assertTrue(IndoorSplitFill.needsFill(zeros, 1000.0))
++        val ok = listOf(split(0, StepKind.WORK, 240, 800.0), split(1, StepKind.REST, 60, 190.0))
++        assertFalse(IndoorSplitFill.needsFill(ok, 1000.0))
++    }
++}
+diff --git a/fork-version.txt b/fork-version.txt
+index d6b2404..209e3ef 100644
+--- a/fork-version.txt
++++ b/fork-version.txt
+@@ -1 +1 @@
+-19
++20
