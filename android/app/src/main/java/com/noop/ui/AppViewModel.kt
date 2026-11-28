@@ -1711,6 +1711,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Fork (Rick): correct an indoor track workout's lap count after it was saved. Updates the laps, the
+     * distance, the interval split distances, calories (ACSM, from the new distance) and the shoe's miles.
+     */
+    fun forkSetIndoorLaps(row: WorkoutRow, count: Int, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rec = com.noop.intervals.IndoorLapStore.load(appContext, row.startTs)
+                        ?: return@runCatching "This workout has no indoor laps."
+                    val newRec = rec.copy(count = count)
+                    com.noop.intervals.IndoorLapStore.save(appContext, row.startTs, newRec)
+                    val meters = newRec.meters
+                    com.noop.intervals.IndoorSplitFill.applyToSaved(appContext, row.startTs, meters, row.durationS, force = true)
+                    val splits = com.noop.intervals.IntervalSplitStore.load(appContext, row.startTs)?.splits.orEmpty()
+                    val est = com.noop.intervals.RunCalories.estimate(
+                        sport = row.sport, distanceM = meters, durationS = row.durationS ?: (row.endTs - row.startTs).toDouble(),
+                        weightKg = profileStore.weightKg, splits = splits,
+                    )
+                    val newRow = row.copy(distanceM = meters, energyKcal = est?.grossKcal ?: row.energyKcal)
+                    repository.upsertWorkouts(listOf(newRow))
+                    com.noop.intervals.ShoeStore.onRunEdited(appContext, row.startTs, row.startTs, meters)
+                    "Saved $count laps. Close and reopen this workout to see the new distance and calories."
+                }.getOrElse { "Couldn't save: ${it.message}" }
+            }
+            onResult(msg)
+        }
+    }
+
     /** Fork: "Send to Strava" on a saved workout. */
     fun forkSendToStrava(row: WorkoutRow, onResult: (String) -> Unit) {
         viewModelScope.launch {
@@ -1960,6 +1989,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else null
         // Fork (Rick): for runs and walks with a distance, cost energy from distance + time (ACSM), per
         // interval step when there are splits, instead of heart rate alone. Falls back to the HR estimate.
+        // Fork (Rick): indoor laps are entered at the end, so share that distance over the interval steps.
+        if (!w.gpsEnabled) runCatching {
+            com.noop.intervals.IndoorSplitFill.applyToSaved(appContext, w.startMs / 1000, distanceM, activeDurationMs / 1000.0)
+        }
         val forkFoot = com.noop.intervals.RunCalories.estimate(
             sport = w.sport.name,
             distanceM = distanceM.takeIf { it > 0 },

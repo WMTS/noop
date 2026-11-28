@@ -76,7 +76,7 @@ internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, t
                 TextButton(onClick = onPickTrack) { Text(if (track != null) "Change" else "Add") }
             }
             Text(
-                "GPS stays off. Tap Lap each time you pass your start line; you can fix the count when you end.",
+                "GPS stays off. Count your laps and enter the number when you press End; you can fix it later from the saved workout.",
                 style = NoopType.footnote, color = Palette.textTertiary,
             )
         }
@@ -217,6 +217,20 @@ internal fun IndoorTrackEditorDialog(
 
 // MARK: - Live workout
 
+/** Fork (Rick): during an indoor run, a one-line reminder that laps are entered at the end. */
+@Composable
+internal fun IndoorLapNote(workoutStartMs: Long) {
+    val context = LocalContext.current
+    LaunchedEffect(workoutStartMs) { IndoorLapSession.restoreIfNeeded(context) }
+    val s by IndoorLapSession.state.collectAsState()
+    if (!s.active || s.workoutStartMs != workoutStartMs) return
+    Text(
+        "Indoor track: ${s.track?.name ?: "track"}, ${s.track?.lengthLabel() ?: ""}. Enter your laps when you press End.",
+        style = NoopType.subhead, color = Palette.textSecondary,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
 /** Laps, distance, last lap and pace, with a big Lap button. Only for the indoor workout in progress. */
 @Composable
 internal fun IndoorLapPanel(workoutStartMs: Long, activeElapsedS: Long) {
@@ -260,7 +274,11 @@ internal fun IndoorLapPanel(workoutStartMs: Long, activeElapsedS: Long) {
     }
 }
 
-/** On the End prompt: the lap count, with - and + to fix a missed or extra tap. */
+/**
+ * On the End prompt: type the number of laps (or nudge it with - and +). Fork (Rick): laps are entered here
+ * rather than tapped during the run. The +/- buttons read the live count on each press, so quick presses
+ * are never lost.
+ */
 @Composable
 internal fun IndoorEndAdjust(workoutStartMs: Long) {
     val context = LocalContext.current
@@ -269,24 +287,35 @@ internal fun IndoorEndAdjust(workoutStartMs: Long) {
     val track = s.track ?: return
     val count = s.finalCount ?: s.laps
     val unit = UnitPrefs.distanceSystem(context)
+    var text by remember(workoutStartMs) { mutableStateOf(if (count > 0) count.toString() else "") }
+    // Keep the box in step when - or + changes the count.
+    LaunchedEffect(count) { if ((text.toIntOrNull() ?: 0) != count) text = if (count > 0) count.toString() else "" }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 12.dp)) {
-        Text("Laps", style = NoopType.headline, color = Palette.textPrimary)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { IndoorLapSession.setFinalCount((count - 1).coerceAtLeast(0)) }) {
+        Text("Laps on ${track.name.ifBlank { "the track" }}", style = NoopType.headline, color = Palette.textPrimary)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { IndoorLapSession.adjustFinalCount(-1) }) {
                 Text("-", fontSize = 24.sp, fontWeight = FontWeight.Bold)
             }
-            Text(
-                "$count",
-                fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Palette.textPrimary,
-                modifier = Modifier.padding(horizontal = 20.dp),
+            OutlinedTextField(
+                value = text,
+                onValueChange = { v ->
+                    text = v.filter(Char::isDigit).take(3)
+                    IndoorLapSession.setFinalCount(text.toIntOrNull() ?: 0)
+                },
+                placeholder = { Text("0") },
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Palette.textPrimary),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.width(110.dp),
             )
-            OutlinedButton(onClick = { IndoorLapSession.setFinalCount(count + 1) }) {
+            OutlinedButton(onClick = { IndoorLapSession.adjustFinalCount(1) }) {
                 Text("+", fontSize = 24.sp, fontWeight = FontWeight.Bold)
             }
         }
         Text(
             "= " + UnitFormatter.distanceFromMeters(count * track.lapMeters, unit) +
-                if (count != s.laps) " (you tapped ${s.laps})" else "",
+                (if (s.laps > 0 && count != s.laps) " (you tapped ${s.laps})" else "") +
+                " at ${track.lengthLabel()}",
             style = NoopType.subhead, color = Palette.textSecondary,
         )
     }
@@ -296,13 +325,50 @@ internal fun IndoorEndAdjust(workoutStartMs: Long) {
 
 /** Lap count, track, fastest and average lap, and each lap's time. */
 @Composable
-internal fun IndoorLapsSection(startTs: Long, divider: @Composable () -> Unit) {
+internal fun IndoorLapsSection(
+    startTs: Long,
+    onSetLaps: ((Int, (String) -> Unit) -> Unit)? = null,
+    divider: @Composable () -> Unit,
+) {
     val context = LocalContext.current
-    val r = remember(startTs) { IndoorLapStore.load(context, startTs) } ?: return
+    var rev by remember { mutableIntStateOf(0) }
+    val r = remember(startTs, rev) { IndoorLapStore.load(context, startTs) } ?: return
     val unit = UnitPrefs.distanceSystem(context)
+    var editing by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    // Fork (Rick): fix the lap count after the run; distance, pace, calories, shoe miles and splits follow.
+    if (editing && onSetLaps != null) {
+        var text by remember { mutableStateOf(r.count.toString()) }
+        val n = text.toIntOrNull()
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Laps on ${r.trackName.ifBlank { "the track" }}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = text, onValueChange = { text = it.filter(Char::isDigit).take(3) },
+                        singleLine = true, label = { Text("Laps") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    if (n != null) Text("= " + UnitFormatter.distanceFromMeters(n * r.lapMeters, unit), style = NoopType.subhead, color = Palette.textSecondary)
+                }
+            },
+            confirmButton = {
+                Button(enabled = n != null && n > 0, onClick = {
+                    editing = false
+                    onSetLaps(n ?: r.count) { m -> msg = m; rev++ }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
+        )
+    }
     divider()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-        Text("Laps", style = NoopType.subhead, color = Palette.textPrimary)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("Laps", style = NoopType.subhead, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+            if (onSetLaps != null) TextButton(onClick = { editing = true }) { Text("Edit laps") }
+        }
+        msg?.let { Text(it, style = NoopType.footnote, color = Palette.accent) }
         val length = if (r.lapsPerMile != null) "${IndoorLaps.trim(r.lapsPerMile)} laps per mile" else "${r.lapMeters.toInt()} m per lap"
         Text(
             "${r.count} laps on ${r.trackName.ifBlank { "the track" }} ($length) = ${UnitFormatter.distanceFromMeters(r.meters, unit)}",

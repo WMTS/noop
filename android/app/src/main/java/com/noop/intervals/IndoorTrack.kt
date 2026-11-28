@@ -217,7 +217,7 @@ object IndoorLapSession {
         _state.value = State(active = true, workoutStartMs = workoutStartMs, track = track)
         persist(ctx)
         cues = IntervalCues(ctx).also { it.open() }
-        IndoorLapNotifier.show(ctx, _state.value)
+        // Fork (Rick): no Lap notification at the start; laps are entered when the run ends.
     }
 
     /** Bring the session back after Android killed the app mid-run (the workout itself is restored too). */
@@ -258,7 +258,15 @@ object IndoorLapSession {
         return true
     }
 
+    /** Change the End-screen count by [delta], reading the current value at the moment of the press. */
+    @Synchronized
+    fun adjustFinalCount(delta: Int) {
+        val s = _state.value
+        if (s.active) _state.value = s.copy(finalCount = ((s.finalCount ?: s.taps.size) + delta).coerceIn(0, 999))
+    }
+
     /** The lap count chosen on the End screen (null = the number of taps). */
+    @Synchronized
     fun setFinalCount(count: Int?) {
         val s = _state.value
         if (s.active) _state.value = s.copy(finalCount = count?.coerceIn(0, 999))

@@ -167,7 +167,7 @@ internal fun RunnerMethodNote(row: com.noop.data.WorkoutRow, divider: @Composabl
         if (laps != null) {
             add(
                 "Distance: ${laps.count} laps on ${laps.trackName.ifBlank { "the track" }} times its lap length " +
-                    "(${laps.lapMeters.toInt()} m), counted with the Lap button and confirmed when you ended. GPS was off.",
+                    "(${laps.lapMeters.toInt()} m), entered when you ended (or edited since). GPS was off.",
             )
         }
         if (method.gpsDistance) {

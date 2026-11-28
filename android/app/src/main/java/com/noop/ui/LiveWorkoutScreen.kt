@@ -179,8 +179,8 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
                 )
             }
 
-            // Fork: indoor track laps (big Lap button), when this is an indoor track run.
-            IndoorLapPanel(workoutStartMs = w.startMs, activeElapsedS = elapsedS.toLong())
+            // Fork: indoor track runs enter laps at the end (phone in a pocket), so only a reminder shows here.
+            IndoorLapNote(workoutStartMs = w.startMs)
             // Fork: interval timer attached to this workout (or a button to add one mid-run).
             IntervalRunPanel(workoutStartMs = w.startMs, workoutPaused = w.pausedAtMs != null)
             HrCapStatusLine(workoutStartMs = w.startMs)
