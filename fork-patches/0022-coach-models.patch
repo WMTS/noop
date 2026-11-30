@@ -1,0 +1,85 @@
+diff --git a/android/app/src/main/java/com/noop/ai/AiProvider.kt b/android/app/src/main/java/com/noop/ai/AiProvider.kt
+index 9158a97..52b193e 100644
+--- a/android/app/src/main/java/com/noop/ai/AiProvider.kt
++++ b/android/app/src/main/java/com/noop/ai/AiProvider.kt
+@@ -24,7 +24,8 @@ enum class AiProvider(
+ ) {
+     OPENAI(
+         displayName = "OpenAI",
+-        defaultModel = "gpt-5-mini",
++        // Fork (Rick): lists brought up to date Nov 2026 (OpenAI GPT-6.x, Claude 5.x). The live refresh still adds newer ones.
++        defaultModel = "gpt-6.2-sol",
+         // Pinned ids, not aliases: OpenAI has no stable per-tier "-latest" alias the way Gemini does
+         // (#400), so this list is bumped by hand. The live /models refresh stays the authority for
+         // anything released after this.
+@@ -35,31 +36,22 @@ enum class AiProvider(
+         // temperature. One extra round trip on the first message, not a per-model table to maintain.
+         // Twin of the Swift `AIProvider.modelOptions`.
+         models = listOf(
+-            "gpt-5",
+-            "gpt-5-mini",
+-            "gpt-5-nano",
+-            "gpt-4.1",
+-            "gpt-4.1-mini",
+-            "gpt-4.1-nano",
+-            "gpt-4o",
+-            "gpt-4o-mini",
+-            "o3",
+-            "o4-mini",
++            "gpt-6.2-sol",
++            "gpt-6.2-astra",
++            "gpt-6.1-terra",
++            "gpt-6-luna",
+         ),
+         endpoint = "https://api.openai.com/v1/chat/completions",
+         modelsEndpoint = "https://api.openai.com/v1/models",
+     ),
+     ANTHROPIC(
+         displayName = "Anthropic",
+-        defaultModel = "claude-sonnet-4-6",
++        defaultModel = "claude-sonnet-5-5",
+         models = listOf(
+-            "claude-opus-4-8",
+-            "claude-sonnet-4-6",
+-            "claude-haiku-4-5-20251001",
+-            "claude-3-7-sonnet-latest",
+-            "claude-3-5-sonnet-latest",
+-            "claude-3-5-haiku-latest",
+-            "claude-3-opus-latest",
++            "claude-sonnet-5-5",
++            "claude-opus-5-5",
++            "claude-haiku-5-5",
++            "claude-fable-5-2",
+         ),
+         endpoint = "https://api.anthropic.com/v1/messages",
+         modelsEndpoint = "https://api.anthropic.com/v1/models",
+diff --git a/android/app/src/main/java/com/noop/ui/AppChangelog.kt b/android/app/src/main/java/com/noop/ui/AppChangelog.kt
+index 5f0b440..f024621 100644
+--- a/android/app/src/main/java/com/noop/ui/AppChangelog.kt
++++ b/android/app/src/main/java/com/noop/ui/AppChangelog.kt
+@@ -40,7 +40,7 @@ object AppChangelog {
+         // Fork (Rick): what NOOP Runner adds, and how its numbers are worked out. Not a version bump, so the
+         // sheet does not pop up by itself; it sits at the top of Settings > What's new.
+         Release(
+-            version = "Runner build 21",
++            version = "Runner build 22",
+             title = "NOOP Runner: running features and how they are calculated",
+             date = "November 2026",
+             items = listOf(
+@@ -66,7 +66,8 @@ object AppChangelog {
+                 "Health Connect. Workouts share their interval segments or track laps, and active calories, as well as distance and heart rate. GPS routes are not shared.",
+                 "Indigo theme and a runner's Today. An Indigo preset with a ribbed dark backdrop and hex entry for any accent; Today has a Start workout card, and the finished workout opens when you press End.",
+                 "Each workout says how it was worked out. Workouts recorded in NOOP Runner list where their distance, calories and zones came from, in a How these numbers were worked out section.",
+-                "Version and updates. The version in About ends in the NOOP Runner build number (for example 12.1.0-runner.21), and Check for updates compares it with the newest NOOP Runner build on GitHub rather than with the original NOOP.",
++                "Coach models. The AI Coach model list is current as of November 2026: Claude Sonnet 5.5 (default), Opus 5.5, Haiku 5.5 and Fable 5.2 for Anthropic; GPT-6.2 Sol (default), Astra, 6.1 Terra and 6 Luna for OpenAI. Gemini uses Google's always-current aliases. Once your key is saved, Refresh models adds anything newer.",
++                "Version and updates. The version in About ends in the NOOP Runner build number (for example 12.1.0-runner.22), and Check for updates compares it with the newest NOOP Runner build on GitHub rather than with the original NOOP.",
+             ),
+         ),
+         Release(
+diff --git a/fork-version.txt b/fork-version.txt
+index aabe6ec..2bd5a0a 100644
+--- a/fork-version.txt
++++ b/fork-version.txt
+@@ -1 +1 @@
+-21
++22
