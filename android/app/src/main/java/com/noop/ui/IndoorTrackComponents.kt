@@ -76,7 +76,7 @@ internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, t
                 TextButton(onClick = onPickTrack) { Text(if (track != null) "Change" else "Add") }
             }
             Text(
-                "GPS stays off. Count your laps and enter the number when you press End; you can fix it later from the saved workout.",
+                "GPS stays off. Double-tap your WHOOP at each lap (it buzzes and the phone calls the lap), or count them yourself. Confirm the number when you press End; you can fix it later from the saved workout.",
                 style = NoopType.footnote, color = Palette.textTertiary,
             )
         }
@@ -225,7 +225,8 @@ internal fun IndoorLapNote(workoutStartMs: Long) {
     val s by IndoorLapSession.state.collectAsState()
     if (!s.active || s.workoutStartMs != workoutStartMs) return
     Text(
-        "Indoor track: ${s.track?.name ?: "track"}, ${s.track?.lengthLabel() ?: ""}. Enter your laps when you press End.",
+        "Indoor track: ${s.track?.name ?: "track"}, ${s.track?.lengthLabel() ?: ""}. " +
+            (if (s.laps > 0) "${s.laps} laps so far. " else "") + "Double-tap your WHOOP at each lap; confirm the count at End.",
         style = NoopType.subhead, color = Palette.textSecondary,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -328,6 +329,7 @@ internal fun IndoorEndAdjust(workoutStartMs: Long) {
 internal fun IndoorLapsSection(
     startTs: Long,
     onSetLaps: ((Int, (String) -> Unit) -> Unit)? = null,
+    lapHr: (suspend (List<Pair<Long, Long>>) -> List<Int?>)? = null,
     divider: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -376,15 +378,52 @@ internal fun IndoorLapsSection(
         )
         if (r.lapMs.isNotEmpty()) {
             val avg = r.lapMs.average().toLong()
+            val fastest = r.lapMs.min()
             Text(
-                "Fastest ${IndoorLaps.clock(r.lapMs.min())} · average ${IndoorLaps.clock(avg)}",
+                "Fastest ${IndoorLaps.clock(fastest)} · average ${IndoorLaps.clock(avg)}",
                 style = NoopType.footnote, color = Palette.textTertiary,
             )
-            Text(
-                r.lapMs.mapIndexed { i, ms -> String.format(Locale.US, "%d. %s", i + 1, IndoorLaps.clock(ms)) }.joinToString("   "),
-                style = NoopType.footnote, color = Palette.textTertiary,
-            )
+            // Fork (Rick): one row per timed lap (time, pace, average heart rate), with a split row each mile.
+            var hrs by remember(startTs, rev) { mutableStateOf<List<Int?>>(emptyList()) }
+            if (lapHr != null) {
+                LaunchedEffect(startTs, rev) {
+                    hrs = runCatching { lapHr(r.lapStarts.zip(r.lapMs).map { (a, d) -> a to a + d }) }.getOrDefault(emptyList())
+                }
+            }
+            fun paceOf(ms: Long, laps: Int): String =
+                UnitFormatter.paceFromSecPerKm((ms / 1000.0) / (laps * r.lapMeters / 1000.0), unit)
+            fun hrText(v: Int?): String = v?.let { "$it" } ?: "-"
+            val perMile = r.lapsPerMile?.takeIf { it >= 1.0 && kotlin.math.abs(it - kotlin.math.round(it)) < 0.01 }?.let { kotlin.math.round(it).toInt() }
+            Spacer(Modifier.height(4.dp))
+            LapCells("Lap", "Time", "Pace", "HR", Palette.textTertiary, bold = true)
+            r.lapMs.forEachIndexed { i, ms ->
+                LapCells(
+                    "${i + 1}", IndoorLaps.clock(ms), paceOf(ms, 1), hrText(hrs.getOrNull(i)),
+                    if (ms == fastest) Palette.accent else Palette.textSecondary,
+                )
+                if (perMile != null && (i + 1) % perMile == 0) {
+                    val from = i + 1 - perMile
+                    val mileMs = r.lapMs.subList(from, i + 1).sum()
+                    val mileHr = hrs.drop(from).take(perMile).filterNotNull().takeIf { it.isNotEmpty() }?.average()?.toInt()
+                    LapCells(
+                        "Mile ${(i + 1) / perMile}", IndoorLaps.clock(mileMs), paceOf(mileMs, perMile), hrText(mileHr),
+                        Palette.textPrimary, bold = true,
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(2.dp))
+    }
+}
+
+/** Fork (Rick): one row of the indoor lap table. */
+@Composable
+private fun LapCells(lap: String, time: String, pace: String, hr: String, color: Color, bold: Boolean = false) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        val w = if (bold) FontWeight.Bold else FontWeight.Normal
+        Text(lap, style = NoopType.footnote, color = color, fontWeight = w, modifier = Modifier.weight(1f))
+        Text(time, style = NoopType.footnote, color = color, fontWeight = w, modifier = Modifier.weight(1f))
+        Text(pace, style = NoopType.footnote, color = color, fontWeight = w, modifier = Modifier.weight(1.3f))
+        Text(hr, style = NoopType.footnote, color = color, fontWeight = w, modifier = Modifier.weight(0.6f))
     }
 }

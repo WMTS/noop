@@ -217,6 +217,8 @@ data class LiveState(
      *  "Worn: Off" forever when no WRIST_ON event arrived — issue #18.) */
     val worn: Boolean = true,
     val lastEvent: String? = null,
+    /** Fork (Rick): bumped on every strap event, so two identical events in a row (two double-taps) are told apart. */
+    val lastEventSeq: Long = 0L,
     /** The strap's current BLE advertising name (the WHOOP 4.0 device name from the OS), captured on
      *  connect. Drives the "Rename strap" card in Settings → Strap. Null until connected. */
     val advertisingName: String? = null,
@@ -9038,7 +9040,7 @@ class WhoopBleClient(
                         // except the live-HR stream toggle (BLE_REALTIME_HR_ON/OFF), which is internal
                         // plumbing that fires on every connect and just confuses users (#92).
                         if (!ev.startsWith("BLE_REALTIME_HR")) {
-                            _state.update { it.copy(lastEvent = ev) }
+                            _state.update { it.copy(lastEvent = ev, lastEventSeq = it.lastEventSeq + 1) }
                         }
                         // Charging flag — wire observation: BATTERY_LEVEL u8 bit0 (4.0 @26 / 5.0 @30).
                         // PR #568 reimpl: drop the old 45s time-freshness gate (which suppressed the bolt
@@ -9175,7 +9177,7 @@ class WhoopBleClient(
                         val fresh = !backfilling || (ts != null && ts > 0 &&
                             kotlin.math.abs(nowSec - ts) <= LIVE_GESTURE_WINDOW_SECONDS)
                         if (fresh) {
-                            _state.update { it.copy(lastEvent = ev) }
+                            _state.update { it.copy(lastEvent = ev, lastEventSeq = it.lastEventSeq + 1) }
                             when {
                                 ev.startsWith("DOUBLE_TAP") -> {
                                     // Surfaced via lastEvent only — the decode is unchanged. AppViewModel's

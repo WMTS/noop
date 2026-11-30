@@ -24,7 +24,8 @@ enum class AiProvider(
 ) {
     OPENAI(
         displayName = "OpenAI",
-        defaultModel = "gpt-5-mini",
+        // Fork (Rick): lists brought up to date Nov 2026 (OpenAI GPT-6.x, Claude 5.x). The live refresh still adds newer ones.
+        defaultModel = "gpt-6.2-sol",
         // Pinned ids, not aliases: OpenAI has no stable per-tier "-latest" alias the way Gemini does
         // (#400), so this list is bumped by hand. The live /models refresh stays the authority for
         // anything released after this.
@@ -35,31 +36,22 @@ enum class AiProvider(
         // temperature. One extra round trip on the first message, not a per-model table to maintain.
         // Twin of the Swift `AIProvider.modelOptions`.
         models = listOf(
-            "gpt-5",
-            "gpt-5-mini",
-            "gpt-5-nano",
-            "gpt-4.1",
-            "gpt-4.1-mini",
-            "gpt-4.1-nano",
-            "gpt-4o",
-            "gpt-4o-mini",
-            "o3",
-            "o4-mini",
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
         ),
         endpoint = "https://api.openai.com/v1/chat/completions",
         modelsEndpoint = "https://api.openai.com/v1/models",
     ),
     ANTHROPIC(
         displayName = "Anthropic",
-        defaultModel = "claude-sonnet-4-6",
+        defaultModel = "claude-sonnet-5-5",
         models = listOf(
-            "claude-opus-4-8",
-            "claude-sonnet-4-6",
-            "claude-haiku-4-5-20251001",
-            "claude-3-7-sonnet-latest",
-            "claude-3-5-sonnet-latest",
-            "claude-3-5-haiku-latest",
-            "claude-3-opus-latest",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
         ),
         endpoint = "https://api.anthropic.com/v1/messages",
         modelsEndpoint = "https://api.anthropic.com/v1/models",

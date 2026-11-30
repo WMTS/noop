@@ -676,6 +676,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  is already current so a ViewModel recreated right after a double-tap (e.g. a screen rotation, the
      *  process-owned BLE client keeps the old lastEvent) treats it as already-handled, not a fresh tap. */
     private var lastDispatchedEvent: String? = ble.state.value.lastEvent
+    /** Fork (Rick): event sequence last acted on, so back-to-back double-taps each count. */
+    private var lastDispatchedSeq: Long = ble.state.value.lastEventSeq
 
     // PHONE smart alarm (#207) — distinct from the strap-firmware buzz alarm above. The state lives in
     // its own [SmartAlarmStore]; the GUARANTEED wake is an exact OS alarm via [SmartAlarmScheduler],
@@ -1737,6 +1739,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrElse { "Couldn't save: ${it.message}" }
             }
             onResult(msg)
+        }
+    }
+
+    /** Fork (Rick): average heart rate for each timed indoor lap (windows in epoch ms); null where no samples. */
+    suspend fun forkLapAvgHr(row: WorkoutRow, windowsMs: List<Pair<Long, Long>>): List<Int?> = withContext(Dispatchers.IO) {
+        if (windowsMs.isEmpty()) return@withContext emptyList<Int?>()
+        val ids = WhoopRepository.workoutHrDeviceIds(row.source, row.deviceId, deviceId)
+        val samples = runCatching { repository.hrSamplesFor(ids, row.startTs, row.endTs, limit = 20_000) }.getOrDefault(emptyList())
+        windowsMs.map { (a, b) ->
+            val inLap = samples.filter { it.ts * 1000 >= a && it.ts * 1000 < b }
+            if (inLap.isEmpty()) null else inLap.sumOf { it.bpm } / inLap.size
         }
     }
 
@@ -3331,9 +3344,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun dispatchDoubleTap(state: LiveState) {
         val ev = state.lastEvent
-        if (ev == lastDispatchedEvent) return       // not a fresh event since we last looked
+        // Fork (Rick): fresh = a new event sequence, not just a new string, so a second double-tap counts.
+        if (ev == lastDispatchedEvent && state.lastEventSeq == lastDispatchedSeq) return
         lastDispatchedEvent = ev
+        lastDispatchedSeq = state.lastEventSeq
         if (ev == null || !ev.startsWith("DOUBLE_TAP")) return
+        // Fork (Rick): during an indoor track run a double-tap counts a lap (strap buzz + spoken lap),
+        // instead of the Automations action. Taps within 10 s of the last lap are ignored.
+        @Suppress("UNNECESSARY_SAFE_CALL")
+        val forkWorkout = _activeWorkout?.value
+        if (com.noop.intervals.IndoorLapSession.state.value.active && forkWorkout != null && forkWorkout.pausedAtMs == null) {
+            if (com.noop.intervals.IndoorLapSession.lap(appContext)) ble.buzz(1)
+            return
+        }
         val action = _doubleTapAction.value
         if (action == DoubleTapAction.NONE) return
         ble.externalLog("Double-tap -> ${action.label}")
