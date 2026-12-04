@@ -18,6 +18,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,7 +80,36 @@ internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, t
                 "GPS stays off. Double-tap your WHOOP at each lap (it buzzes and the phone calls the lap), or count them yourself. Confirm the number when you press End; you can fix it later from the saved workout.",
                 style = NoopType.footnote, color = Palette.textTertiary,
             )
+        } else {
+            DistanceCueRow()
         }
+    }
+}
+
+/** Fork (Rick): outdoor runs call out distance, split and average heart rate every 0.25, 0.5 or 1 mile (or km). */
+@Composable
+private fun DistanceCueRow() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(com.noop.intervals.DistanceCuePrefs.enabled(context)) }
+    var step by remember { mutableStateOf(com.noop.intervals.DistanceCuePrefs.step(context)) }
+    val unit = if (UnitPrefs.distanceSystem(context) == UnitSystem.IMPERIAL) "mi" else "km"
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text("Distance call-outs", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = { on = it; com.noop.intervals.DistanceCuePrefs.setEnabled(context, it) })
+    }
+    if (on) {
+        SegmentedPillControl(
+            items = com.noop.intervals.DistanceCuePrefs.STEPS,
+            selection = step,
+            label = { "Every " + IndoorLaps.trim(it) + " " + unit },
+            onSelect = { step = it; com.noop.intervals.DistanceCuePrefs.setStep(context, it) },
+            modifier = Modifier.fillMaxWidth(),
+            adaptsToAvailableWidth = true,
+        )
+        Text(
+            "Your phone says the distance, the time for that stretch and your average heart rate over it.",
+            style = NoopType.footnote, color = Palette.textTertiary,
+        )
     }
 }
 

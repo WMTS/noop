@@ -1664,6 +1664,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Fork: zones follow the latest resting / max HR; record elevation gain on GPS workouts.
         com.noop.intervals.RunnerHrSync.sync(appContext, profileStore)
         if (gpsEnabled) com.noop.intervals.ElevationTracker.start(appContext)
+        // Fork (Rick): spoken distance, split and average heart rate every half mile on GPS workouts.
+        if (gpsEnabled) com.noop.intervals.DistanceCues.start(appContext)
         // Fork: indoor track mode counts laps instead of GPS.
         if (!gpsEnabled && indoorTrack != null) com.noop.intervals.IndoorLapSession.start(appContext, startMs, indoorTrack)
         // Fork: connect the chosen chest strap for this workout (the WHOOP stays connected).
@@ -1896,6 +1898,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (intervalsLinkedTo(w)) com.noop.intervals.IntervalEngine.stop(saveSplits = false)
         stopHrGuardFor(w)
         com.noop.intervals.ElevationTracker.stop() // Fork
+        com.noop.intervals.DistanceCues.stop() // Fork
         com.noop.intervals.IndoorLapSession.discard(appContext) // Fork
         com.noop.intervals.WorkoutStrap.stop() // Fork
         releaseRealtimeHr()
@@ -1922,6 +1925,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         stopHrGuardFor(w)
         val forkClimb = com.noop.intervals.ElevationTracker.stop() // Fork: elevation gain, saved with the row below
+        com.noop.intervals.DistanceCues.stop() // Fork
         val forkStrapUsed = com.noop.intervals.WorkoutStrap.stop() // Fork: did the chest strap supply heart rate?
         releaseRealtimeHr()
         _activeWorkout.value = null
