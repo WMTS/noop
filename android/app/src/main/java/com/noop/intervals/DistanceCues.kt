@@ -20,7 +20,9 @@ import kotlin.math.roundToInt
  * time for that stretch, and the average heart rate over it, for example
  * "1.5 miles. Split 7:42. Average heart rate 146." Distance is the same smoothed GPS distance the workout
  * saves; heart rate is the chest strap when one is connected, else the WHOOP. Paused time is left out of
- * the split. [DistanceCueTracker] is pure and unit-tested; [DistanceCues] runs it during a workout.
+ * the split. With Out and back on, it also says "Halfway. Turn around." at half the chosen total (with a
+ * strap buzz) and "You're back." at the total. The trackers are pure and unit-tested; [DistanceCues] runs
+ * them during a workout.
  */
 object DistanceCuePrefs {
     private const val NAME = "fork_distance_cues"
@@ -34,6 +36,39 @@ object DistanceCuePrefs {
 
     fun step(ctx: Context): Double = p(ctx).getFloat("step", 0.5f).toDouble().takeIf { it in STEPS } ?: 0.5
     fun setStep(ctx: Context, v: Double) { p(ctx).edit().putFloat("step", v.toFloat()).apply() }
+
+    /** Out and back: announce the turnaround at half of [returnTotal] (miles or km), and the finish at the total. */
+    fun returnOn(ctx: Context): Boolean = p(ctx).getBoolean("returnOn", false)
+    fun setReturnOn(ctx: Context, on: Boolean) { p(ctx).edit().putBoolean("returnOn", on).apply() }
+
+    fun returnTotal(ctx: Context): Double = p(ctx).getFloat("returnTotal", 6f).toDouble().takeIf { it > 0 } ?: 6.0
+    fun setReturnTotal(ctx: Context, v: Double) { if (v > 0) p(ctx).edit().putFloat("returnTotal", v.toFloat()).apply() }
+}
+
+/**
+ * Pure out-and-back tracker: [feed] returns HALFWAY once when the distance reaches half the total, and BACK
+ * once when it reaches the total. If both are crossed in one jump, BACK wins.
+ */
+class ReturnRunTracker(private val totalUnits: Double, private val metersPerUnit: Double) {
+    enum class Event { HALFWAY, BACK }
+    private var halfwayDone = false
+    private var backDone = false
+
+    fun feed(distanceM: Double): Event? {
+        if (totalUnits <= 0) return null
+        val units = distanceM / metersPerUnit
+        if (!backDone && units >= totalUnits) { backDone = true; halfwayDone = true; return Event.BACK }
+        if (!halfwayDone && units >= totalUnits / 2) { halfwayDone = true; return Event.HALFWAY }
+        return null
+    }
+
+    companion object {
+        fun sentence(event: Event, totalUnits: Double, imperial: Boolean): String = when (event) {
+            Event.HALFWAY -> "Halfway. Turn around. " +
+                DistanceCueTracker.spokenDistance(totalUnits / 2, imperial).replaceFirstChar { it.lowercase() } + " to go."
+            Event.BACK -> DistanceCueTracker.spokenDistance(totalUnits, imperial) + ". You're back."
+        }
+    }
 }
 
 /** One call-out: the distance reached (in units), the stretch's time, and its average heart rate. */
@@ -106,12 +141,14 @@ object DistanceCues {
     fun start(context: Context) {
         stop()
         val ctx = context.applicationContext
-        if (!DistanceCuePrefs.enabled(ctx)) return
+        val callOuts = DistanceCuePrefs.enabled(ctx)
+        val returnOn = DistanceCuePrefs.returnOn(ctx)
+        if (!callOuts && !returnOn) return
         val imperial = com.noop.ui.UnitPrefs.distanceSystem(ctx) == com.noop.ui.UnitSystem.IMPERIAL
-        val tracker = DistanceCueTracker(
-            DistanceCuePrefs.step(ctx),
-            if (imperial) DistanceCueTracker.METERS_PER_MILE else DistanceCueTracker.METERS_PER_KM,
-        )
+        val perUnit = if (imperial) DistanceCueTracker.METERS_PER_MILE else DistanceCueTracker.METERS_PER_KM
+        val tracker = if (callOuts) DistanceCueTracker(DistanceCuePrefs.step(ctx), perUnit) else null
+        val total = DistanceCuePrefs.returnTotal(ctx)
+        val returnTracker = if (returnOn) ReturnRunTracker(total, perUnit) else null
         cues = IntervalCues(ctx).also { it.open() }
         job = scope.launch {
             var activeMs = 0L
@@ -123,8 +160,17 @@ object DistanceCues {
                 activeMs += 1000
                 val ble = runCatching { (ctx as NoopApplication).ble }.getOrNull()
                 val hr = WorkoutStrap.bpmOr(ble?.state?.value?.heartRate)
-                val cue = tracker.feed(gps.distanceM, hr, activeMs) ?: continue
-                cues?.speak(DistanceCueTracker.sentence(cue, imperial))
+                val cue = tracker?.feed(gps.distanceM, hr, activeMs)
+                val event = returnTracker?.feed(gps.distanceM)
+                val parts = mutableListOf<String>()
+                // At the turnaround or the finish, that call replaces the plain distance call.
+                if (event != null) parts += ReturnRunTracker.sentence(event, total, imperial)
+                else if (cue != null) parts += DistanceCueTracker.sentence(cue, imperial)
+                if (event != null && cue != null) parts += "Split " + IndoorLaps.clock(cue.splitMs) + "." +
+                    (cue.avgHr?.let { " Average heart rate $it." } ?: "")
+                if (parts.isEmpty()) continue
+                if (event != null) runCatching { ble?.buzz(2) }
+                cues?.speak(parts.joinToString(" "))
             }
         }
     }

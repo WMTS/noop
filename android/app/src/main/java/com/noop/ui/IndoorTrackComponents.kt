@@ -111,6 +111,37 @@ private fun DistanceCueRow() {
             style = NoopType.footnote, color = Palette.textTertiary,
         )
     }
+    // Fork (Rick): out and back. Say the total; the phone calls the turnaround at half of it.
+    var back by remember { mutableStateOf(com.noop.intervals.DistanceCuePrefs.returnOn(context)) }
+    var totalText by remember { mutableStateOf(IndoorLaps.trim(com.noop.intervals.DistanceCuePrefs.returnTotal(context))) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text("Out and back", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+        Switch(checked = back, onCheckedChange = { back = it; com.noop.intervals.DistanceCuePrefs.setReturnOn(context, it) })
+    }
+    if (back) {
+        val total = totalText.toDoubleOrNull()?.takeIf { it > 0 }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = totalText,
+                onValueChange = { v ->
+                    totalText = v.filter { it.isDigit() || it == '.' }.take(5)
+                    totalText.toDoubleOrNull()?.takeIf { it > 0 }?.let { com.noop.intervals.DistanceCuePrefs.setReturnTotal(context, it) }
+                },
+                singleLine = true,
+                label = { Text("Total $unit") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.width(120.dp),
+            )
+            Text(
+                if (total != null) "Turn around at ${IndoorLaps.trim(total / 2)} $unit" else "Enter your total distance",
+                style = NoopType.body, color = if (total != null) Palette.accent else Palette.textTertiary,
+            )
+        }
+        Text(
+            "At the halfway point the strap buzzes and your phone says Halfway, turn around. It tells you again when you're back.",
+            style = NoopType.footnote, color = Palette.textTertiary,
+        )
+    }
 }
 
 /** Pick, add, edit or delete saved tracks. */

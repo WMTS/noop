@@ -36,4 +36,22 @@ class DistanceCueTest {
         assertEquals("1 kilometer", DistanceCueTracker.spokenDistance(1.0, imperial = false))
         assertEquals("2.25 miles", DistanceCueTracker.spokenDistance(2.25, imperial = true))
     }
+
+    @Test fun outAndBackCallsTurnaroundOnceThenBack() {
+        val t = ReturnRunTracker(6.0, mile)
+        assertNull(t.feed(2.9 * mile))
+        assertEquals(ReturnRunTracker.Event.HALFWAY, t.feed(3.0 * mile + 1))
+        assertNull(t.feed(4.0 * mile))
+        assertEquals(ReturnRunTracker.Event.BACK, t.feed(6.0 * mile + 1))
+        assertNull(t.feed(6.5 * mile))
+    }
+
+    @Test fun outAndBackSentences() {
+        assertEquals("Halfway. Turn around. 3 miles to go.",
+            ReturnRunTracker.sentence(ReturnRunTracker.Event.HALFWAY, 6.0, imperial = true))
+        assertEquals("Halfway. Turn around. half a mile to go.",
+            ReturnRunTracker.sentence(ReturnRunTracker.Event.HALFWAY, 1.0, imperial = true))
+        assertEquals("6 miles. You're back.",
+            ReturnRunTracker.sentence(ReturnRunTracker.Event.BACK, 6.0, imperial = true))
+    }
 }
