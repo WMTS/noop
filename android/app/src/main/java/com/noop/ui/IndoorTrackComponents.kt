@@ -76,8 +76,15 @@ internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, t
                 )
                 TextButton(onClick = onPickTrack) { Text(if (track != null) "Change" else "Add") }
             }
+            val context = LocalContext.current
+            var tapLaps by remember { mutableStateOf(IndoorTrackStore.doubleTapLaps(context)) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("Double-tap counts laps", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
+                Switch(checked = tapLaps, onCheckedChange = { tapLaps = it; IndoorTrackStore.setDoubleTapLaps(context, it) })
+            }
             Text(
-                "GPS stays off. Double-tap your WHOOP at each lap (it buzzes and the phone calls the lap), or count them yourself. Confirm the number when you press End; you can fix it later from the saved workout.",
+                if (tapLaps) "GPS stays off. Double-tap your WHOOP at each lap (it buzzes and the phone calls the lap), or count them yourself. Running can trigger extra taps. Confirm the number when you press End; you can fix it later from the saved workout."
+                else "GPS stays off. Count your laps yourself and type the number when you press End; you can fix it later from the saved workout.",
                 style = NoopType.footnote, color = Palette.textTertiary,
             )
         } else {
@@ -287,7 +294,8 @@ internal fun IndoorLapNote(workoutStartMs: Long) {
     if (!s.active || s.workoutStartMs != workoutStartMs) return
     Text(
         "Indoor track: ${s.track?.name ?: "track"}, ${s.track?.lengthLabel() ?: ""}. " +
-            (if (s.laps > 0) "${s.laps} laps so far. " else "") + "Double-tap your WHOOP at each lap; confirm the count at End.",
+            if (IndoorTrackStore.doubleTapLaps(context)) (if (s.laps > 0) "${s.laps} laps so far. " else "") + "Double-tap your WHOOP at each lap; confirm the count at End."
+            else "Count your laps; type the number at End.",
         style = NoopType.subhead, color = Palette.textSecondary,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -320,7 +328,7 @@ internal fun IndoorLapPanel(workoutStartMs: Long, activeElapsedS: Long) {
             StatTile(label = "Pace", value = UnitFormatter.paceFromSecPerKm(secPerKm, unit), modifier = Modifier.weight(1f))
         }
         Button(
-            onClick = { if (!IndoorLapSession.lap(context)) ignoredAt = System.currentTimeMillis() },
+            onClick = { if (!IndoorLapSession.lap(context, fromStrap = false)) ignoredAt = System.currentTimeMillis() },
             modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
             contentPadding = PaddingValues(vertical = 20.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Palette.accent, contentColor = Color.White),

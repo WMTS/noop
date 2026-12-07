@@ -119,6 +119,10 @@ object IndoorTrackStore {
     fun indoorMode(ctx: Context): Boolean = p(ctx).getBoolean("indoorMode", false)
     fun setIndoorMode(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("indoorMode", on).apply()
 
+    /** WHOOP double-tap counts a lap. Off by default since build 27: on a run the strap read arm swing as taps (six in one lap). */
+    fun doubleTapLaps(ctx: Context): Boolean = p(ctx).getBoolean("doubleTapLaps", false)
+    fun setDoubleTapLaps(ctx: Context, on: Boolean) = p(ctx).edit().putBoolean("doubleTapLaps", on).apply()
+
     fun tracks(ctx: Context): List<IndoorTrack> {
         val a = runCatching { JSONArray(p(ctx).getString("tracks", "[]") ?: "[]") }.getOrNull() ?: return emptyList()
         return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let(IndoorTrack::fromJson) }
@@ -241,9 +245,11 @@ object IndoorLapSession {
             .apply()
     }
 
-    /** Count a lap now. Returns false when there is no indoor workout or it was a double tap. */
+    /** Count a lap now. Returns false when there is no indoor workout, it was a double tap, or it came from the
+     *  strap while "Double-tap counts laps" is off. [fromStrap] is true for the WHOOP double-tap hook. */
     @Synchronized
-    fun lap(ctx: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun lap(ctx: Context, nowMs: Long = System.currentTimeMillis(), fromStrap: Boolean = true): Boolean {
+        if (fromStrap && !IndoorTrackStore.doubleTapLaps(ctx)) return false
         restoreIfNeeded(ctx)
         val s = _state.value
         if (!s.active || !IndoorLaps.accepts(s.workoutStartMs, s.taps, nowMs)) return false
@@ -367,7 +373,7 @@ object IndoorLapNotifier {
 /** Receives the notification's Lap button. */
 class LapActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == IndoorLapNotifier.ACTION_LAP) IndoorLapSession.lap(context)
+        if (intent.action == IndoorLapNotifier.ACTION_LAP) IndoorLapSession.lap(context, fromStrap = false)
     }
 }
 
