@@ -68,14 +68,24 @@ fun StartWorkoutSheet(
         mutableStateOf<Sport>(
             if (initialProgramId != null) WorkoutSport.all.firstOrNull { it.name.equals("Running", ignoreCase = true) }
                 ?: WorkoutSport.default
-            else WorkoutSport.default,
+            // Fork: otherwise the sport started last time.
+            else com.noop.intervals.StartPrefs.lastSport(context)
+                ?.let { n -> WorkoutSport.all.firstOrNull { it.name.equals(n, ignoreCase = true) } }
+                ?: WorkoutSport.default,
         )
     }
     // Fork: optional interval program to run alongside the recording (records per-interval splits).
     var intervalProgram by remember {
         mutableStateOf(
-            com.noop.intervals.IntervalProgramStore.find(context, initialProgramId)
-                ?.let { p -> if (initialRounds != null) p.copy(rounds = initialRounds) else p },
+            if (initialProgramId != null) {
+                com.noop.intervals.IntervalProgramStore.find(context, initialProgramId)
+                    ?.let { p -> if (initialRounds != null) p.copy(rounds = initialRounds) else p }
+            } else {
+                // Fork: the program (and repetitions) used last time, or none.
+                val lastRounds = com.noop.intervals.StartPrefs.lastRounds(context)
+                com.noop.intervals.IntervalProgramStore.find(context, com.noop.intervals.StartPrefs.lastProgramId(context))
+                    ?.let { p -> if (lastRounds != null) p.copy(rounds = lastRounds) else p }
+            },
         )
     }
     var pickingProgram by remember { mutableStateOf(false) }
@@ -90,28 +100,31 @@ fun StartWorkoutSheet(
     var pickingHrCap by remember { mutableStateOf(false) }
     // Fork: shoe for this run; running sports start on the default pair.
     var shoeId by remember(selected) {
+        // Fork: the shoes last used for this sport ("" = None was chosen); never used: the default pair.
+        val last = com.noop.intervals.StartPrefs.lastShoe(context, selected.name)
+        val fallback = if (com.noop.intervals.ShoeMath.defaultsToShoe(selected.name)) com.noop.intervals.ShoeStore.defaultId(context) else null
         mutableStateOf(
-            if (com.noop.intervals.ShoeMath.defaultsToShoe(selected.name)) com.noop.intervals.ShoeStore.defaultId(context) else null,
+            when {
+                last == null -> fallback
+                last.isEmpty() -> null
+                com.noop.intervals.ShoeStore.find(context, last)?.retired == false -> last
+                else -> fallback
+            },
         )
     }
     var pickingShoe by remember { mutableStateOf(false) }
-    var gpsOn by remember(selected) { mutableStateOf(selected.isDistanceSport) }
+    var gpsOn by remember(selected) { mutableStateOf(com.noop.intervals.StartPrefs.lastGps(context, selected.name) ?: selected.isDistanceSport) } // Fork
     // Fork: indoor track mode for runs and walks (GPS off, Lap button, laps per mile).
     var indoor by remember(selected) {
         mutableStateOf(com.noop.intervals.IndoorTrackStore.supports(selected.name) && com.noop.intervals.IndoorTrackStore.indoorMode(context))
     }
     var indoorTrack by remember { mutableStateOf(com.noop.intervals.IndoorTrackStore.defaultTrack(context)) }
     var pickingTrack by remember { mutableStateOf(false) }
-    val filtered = WorkoutSport.all.filter { it.name.contains(query, ignoreCase = true) }
-    // #297: the user's last selections, one tap away above the full catalogue. Only catalogue-resolvable
-    // recents show here — a live start selects a typed [Sport], and the shared store can hold free-typed
-    // names from the manual add/edit picker. Hidden once the user starts searching.
-    val recents = if (query.isBlank()) {
-        RecentSportsPrefs.recent(context)
-            .mapNotNull { n -> WorkoutSport.all.firstOrNull { it.name.equals(n, ignoreCase = true) } }
-    } else {
-        emptyList()
-    }
+    // Fork: one list, most-started sports first (replaces the Recent section).
+    val useCounts = remember { com.noop.intervals.StartPrefs.counts(context) { RecentSportsPrefs.recent(context) } }
+    val filtered = com.noop.intervals.StartPrefs.orderByUse(
+        WorkoutSport.all.filter { it.name.contains(query, ignoreCase = true) }, { it.name }, useCounts,
+    )
     val sportScroll = rememberScrollState()
     // Live workout mode (#238): once a workout begins, the sheet transitions IN PLACE into the full
     // in-exercise screen — staying mounted so its state survives — and only tells the parent to close
@@ -148,18 +161,9 @@ fun StartWorkoutSheet(
                         .simpleVerticalScrollbar(sportScroll)
                         .verticalScroll(sportScroll),
                 ) {
-                    if (recents.isNotEmpty()) {
-                        Overline("Recent", modifier = Modifier.padding(top = 6.dp))
-                        recents.forEach { sp ->
-                            StartSportRow(sp, isSelected = sp == selected) {
-                                selected = sp; gpsOn = sp.isDistanceSport
-                            }
-                        }
-                        Overline("All activities", modifier = Modifier.padding(top = 6.dp))
-                    }
                     filtered.forEach { sp ->
                         StartSportRow(sp, isSelected = sp == selected) {
-                            selected = sp; gpsOn = sp.isDistanceSport
+                            selected = sp // Fork: GPS and shoes follow the sport's remembered choice
                         }
                     }
                 }
@@ -244,6 +248,10 @@ fun StartWorkoutSheet(
                 // #297: a confirmed start is a real selection — fold it into the recents (recorded even
                 // if the GPS permission is then denied; the workout still starts route-less, #101).
                 RecentSportsPrefs.record(context, selected.name)
+                com.noop.intervals.StartPrefs.recordStart( // Fork
+                    context, selected.name, intervalProgram?.id, intervalProgram?.rounds, shoeId,
+                    gpsOn && !(indoor && com.noop.intervals.IndoorTrackStore.supports(selected.name)),
+                )
                 val indoorRun = indoor && com.noop.intervals.IndoorTrackStore.supports(selected.name) // Fork
                 if (indoorRun && indoorTrack == null) {
                     pickingTrack = true // Fork: an indoor run needs a track (lap length) first

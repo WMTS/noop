@@ -1744,6 +1744,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Fork (Rick): change a phone-recorded workout's type (e.g. started as Other by mistake). Calories are
+     * re-estimated from distance when the new sport has a distance formula; an on-foot sport with no shoe
+     * yet goes on the default pair.
+     */
+    fun forkChangeSport(row: WorkoutRow, sport: String, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dur = row.durationS ?: (row.endTs - row.startTs).toDouble()
+                    val splits = com.noop.intervals.IntervalSplitStore.load(appContext, row.startTs)?.splits.orEmpty()
+                    val est = row.distanceM?.let {
+                        com.noop.intervals.RunCalories.estimate(
+                            sport = sport, distanceM = it, durationS = dur, weightKg = profileStore.weightKg, splits = splits,
+                        )
+                    }
+                    repository.upsertWorkouts(listOf(row.copy(sport = sport, energyKcal = est?.grossKcal ?: row.energyKcal)))
+                    if (com.noop.intervals.ShoeMath.defaultsToShoe(sport) &&
+                        com.noop.intervals.ShoeStore.shoeForRun(appContext, row.startTs) == null
+                    ) {
+                        com.noop.intervals.ShoeStore.defaultId(appContext)?.let { id ->
+                            com.noop.intervals.ShoeStore.assign(appContext, row.startTs, id, row.distanceM ?: 0.0)
+                        }
+                    }
+                    "Changed to $sport. Close and reopen this workout to see it everywhere."
+                }.getOrElse { "Couldn't save: ${it.message}" }
+            }
+            onResult(msg)
+        }
+    }
+
+    /** Fork (Rick): add indoor laps to a run or walk saved without them (no GPS route, no laps yet). */
+    fun forkAddIndoorLaps(row: WorkoutRow, track: com.noop.intervals.IndoorTrack, count: Int, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.noop.intervals.IndoorLapStore.save(
+                        appContext, row.startTs,
+                        com.noop.intervals.IndoorLapStore.Record(track.name, track.lapMeters, track.lapsPerMile, 0, emptyList(), emptyList()),
+                    )
+                }.isSuccess
+            }
+            if (saved) forkSetIndoorLaps(row, count, onResult) else onResult("Couldn't save the laps.")
+        }
+    }
+
     /** Fork (Rick): average heart rate for each timed indoor lap (windows in epoch ms); null where no samples. */
     suspend fun forkLapAvgHr(row: WorkoutRow, windowsMs: List<Pair<Long, Long>>): List<Int?> = withContext(Dispatchers.IO) {
         if (windowsMs.isEmpty()) return@withContext emptyList<Int?>()

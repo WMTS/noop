@@ -1685,6 +1685,8 @@ internal fun WorkoutDetailSheet(vm: AppViewModel, row: WorkoutRow, onDismiss: ()
             }
             // Fork: elevation gain, when it was recorded for this workout.
             WorkoutElevationSection(row.startTs) { CardDivider() }
+            // Fork (Rick): change the workout type, or add laps to a run saved without them.
+            WorkoutFixSection(vm, row) { CardDivider() }
             // Fork: laps of an indoor track run.
             IndoorLapsSection(row.startTs, onSetLaps = { n, done -> vm.forkSetIndoorLaps(row, n, done) }, lapHr = { vm.forkLapAvgHr(row, it) }) { CardDivider() }
             // Fork: where this workout's distance, calories and zones came from.
