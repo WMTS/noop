@@ -189,6 +189,14 @@ object RunnerRest {
     fun weakDerivedScore(key: String, source: String): Boolean =
         key == "sleep_performance" && !source.endsWith("-noop")
 
+    /**
+     * Build 29: the engine builds each night with a blank deviceId and stamps "<id>-noop" only when it
+     * saves the row, so the stored sleep score was worked out before [applies] could see the -noop id
+     * and fell back to NOOP's original formula (Today 87 vs Sleep tab 81). Stamp the id before scoring.
+     */
+    fun asComputed(d: DailyMetric, computedId: String): DailyMetric =
+        if (d.deviceId.isEmpty()) d.copy(deviceId = computedId) else d
+
     /** The score, rounded like NOOP's (2 decimals), or null when this formula does not apply. */
     fun score(d: DailyMetric, consistency: Double? = null): Double? {
         val p = parts(d, consistency) ?: return null

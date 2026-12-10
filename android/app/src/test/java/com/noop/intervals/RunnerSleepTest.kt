@@ -118,4 +118,15 @@ class RunnerSleepTest {
         // A day only the raw row has still shows a score.
         assertEquals(70.0, resolved.first { it.day == "2026-12-01" }.value, 1e-9)
     }
+
+    // Build 29: the stored score was computed on a night with a blank id, so it used NOOP's formula.
+    @Test fun storedScoreUsesRunnerFormula() {
+        val blank = night("", 7)
+        val noopFormula = com.noop.analytics.RestScorer.restFromDaily(blank)!!
+        val stored = com.noop.analytics.RestScorer.restFromDaily(RunnerRest.asComputed(blank, "my-whoop-noop"))!!
+        assertEquals(RunnerRest.score(night("my-whoop-noop", 7))!!, stored, 1e-9)
+        assertTrue(noopFormula != stored)
+        // An already-stamped row is left alone.
+        assertEquals("my-whoop", RunnerRest.asComputed(night("my-whoop", 7), "x-noop").deviceId)
+    }
 }
