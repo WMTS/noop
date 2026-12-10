@@ -129,4 +129,12 @@ class RunnerSleepTest {
         // An already-stamped row is left alone.
         assertEquals("my-whoop", RunnerRest.asComputed(night("my-whoop", 7), "x-noop").deviceId)
     }
+
+    // Build 31: Today shows the Sleep tab's score: imported WHOOP figure first, else the night's own score.
+    @Test fun sleepTabScoreMatchesNight() {
+        val n = night("my-whoop-noop", 7)
+        assertEquals(RunnerRest.score(n)!!, RunnerRest.sleepTabScore(listOf(n), n.day, null)!!, 1e-9)
+        assertEquals(77.0, RunnerRest.sleepTabScore(listOf(n), n.day, 77.0)!!, 1e-9)
+        assertNull(RunnerRest.sleepTabScore(listOf(n), "2026-01-01", null))
+    }
 }

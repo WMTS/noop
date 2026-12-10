@@ -65,7 +65,11 @@ internal fun WorkoutFixSection(vm: AppViewModel, row: WorkoutRow, divider: @Comp
                     "No laps or GPS route on this workout.",
                     style = NoopType.footnote, color = Palette.textTertiary, modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { pickingTrack = true }) { Text("Add laps") }
+                TextButton(onClick = {
+                    // Straight to the lap count on the usual track; "Change track" is in that dialog.
+                    val usual = IndoorTrackStore.defaultTrack(context)
+                    if (usual != null) lapTrack = usual else pickingTrack = true
+                }) { Text("Add laps") }
             }
         }
         msg?.let { Text(it, style = NoopType.footnote, color = Palette.accent) }
@@ -123,6 +127,7 @@ internal fun WorkoutFixSection(vm: AppViewModel, row: WorkoutRow, divider: @Comp
                         singleLine = true, label = { Text("Laps") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
+                    TextButton(onClick = { lapTrack = null; pickingTrack = true }) { Text("Change track") }
                     if (n != null) {
                         Text(
                             "= " + UnitFormatter.distanceFromMeters(n * track.lapMeters, UnitPrefs.distanceSystem(context)),

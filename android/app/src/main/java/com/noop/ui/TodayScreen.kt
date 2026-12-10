@@ -974,6 +974,11 @@ fun TodayScreen(
         restScoreForDay = freshRestScore(
             todayValue = byDay[selectedDayKey], lastDay = latest?.key, lastValue = latest?.value,
             isTodaySelected = selectedDayOffset == 0, today = selectedDayKey)
+        // Fork (Rick): show exactly the Sleep tab's score for this night, so the two screens match.
+        val importedPerf = runCatching {
+            viewModel.repo.metricSeries("my-whoop", "sleep_performance", selectedDayKey, selectedDayKey).firstOrNull()?.value
+        }.getOrNull()
+        com.noop.intervals.RunnerRest.sleepTabScore(days, selectedDayKey, importedPerf)?.let { restScoreForDay = it }
     }
 
     // The Rest tile's SPARKLINE series (#614 follow-up). The Rest tile's NUMBER is the Rest composite

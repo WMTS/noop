@@ -197,6 +197,14 @@ object RunnerRest {
     fun asComputed(d: DailyMetric, computedId: String): DailyMetric =
         if (d.deviceId.isEmpty()) d.copy(deviceId = computedId) else d
 
+    /**
+     * Build 31: the Sleep tab's headline score for [day], worked out the same way the Sleep tab does
+     * (WHOOP's imported figure when there is one, else the score of that day's night in the app's day
+     * list). Today's ring uses this so the two screens always show the same number. Null: no night that day.
+     */
+    fun sleepTabScore(days: List<DailyMetric>, day: String, importedPerf: Double?): Double? =
+        importedPerf ?: days.lastOrNull { it.day == day }?.let { com.noop.analytics.RestScorer.restFromDaily(it) }
+
     /** The score, rounded like NOOP's (2 decimals), or null when this formula does not apply. */
     fun score(d: DailyMetric, consistency: Double? = null): Double? {
         val p = parts(d, consistency) ?: return null
