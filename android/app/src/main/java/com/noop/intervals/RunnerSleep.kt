@@ -180,6 +180,15 @@ object RunnerRest {
         )
     }
 
+    /**
+     * Build 28: a sleep score worked out on the fly from a NON-computed daily row (the strap's raw
+     * "my-whoop" record) uses NOOP's original formula, because [applies] needs a -noop row. When the
+     * phone also computed that night, the Runner score must win so Today matches the Sleep tab, so the
+     * resolver treats such a value as weak (kept only when no other source has that day).
+     */
+    fun weakDerivedScore(key: String, source: String): Boolean =
+        key == "sleep_performance" && !source.endsWith("-noop")
+
     /** The score, rounded like NOOP's (2 decimals), or null when this formula does not apply. */
     fun score(d: DailyMetric, consistency: Double? = null): Double? {
         val p = parts(d, consistency) ?: return null

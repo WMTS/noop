@@ -1,6 +1,7 @@
 package com.noop.intervals
 
 import com.noop.data.DailyMetric
+import com.noop.data.WhoopRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -94,5 +95,27 @@ class RunnerSleepTest {
         assertEquals(2, segs.size)
         assertEquals(600L, NightStages.latencySeconds(1000, segs))
         assertEquals(0, NightStages.parse("""{"light":200}""").size)
+    }
+
+    // Build 28: Today read 87 (NOOP formula on the raw my-whoop row) while the Sleep tab read 81 (Runner).
+    @Test fun rawRowScoreIsWeak() {
+        assertTrue(RunnerRest.weakDerivedScore("sleep_performance", "my-whoop"))
+        assertTrue(!RunnerRest.weakDerivedScore("sleep_performance", "my-whoop-noop"))
+        assertTrue(!RunnerRest.weakDerivedScore("recovery", "my-whoop"))
+    }
+
+    @Test fun computedNightWinsOverRawRowScore() {
+        val raw = WhoopRepository.MetricSourceCandidate("my-whoop", "sleep_performance")
+        val noop = WhoopRepository.MetricSourceCandidate("my-whoop-noop", "sleep_performance")
+        val resolved = WhoopRepository.resolveFirstWins(listOf(
+            raw to listOf(
+                WhoopRepository.CandidateRow("2026-12-10", 86.6, RunnerRest.weakDerivedScore("sleep_performance", "my-whoop")),
+                WhoopRepository.CandidateRow("2026-12-01", 70.0, RunnerRest.weakDerivedScore("sleep_performance", "my-whoop")),
+            ),
+            noop to listOf(WhoopRepository.CandidateRow("2026-12-10", 81.35)),
+        ))
+        assertEquals(81.35, resolved.first { it.day == "2026-12-10" }.value, 1e-9)
+        // A day only the raw row has still shows a score.
+        assertEquals(70.0, resolved.first { it.day == "2026-12-01" }.value, 1e-9)
     }
 }

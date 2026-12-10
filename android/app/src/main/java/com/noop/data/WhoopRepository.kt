@@ -2374,7 +2374,11 @@ class WhoopRepository(
         for (row in dao.dailyMetricsRange(candidate.source, from, bufferDayAfter(to))) {
             if (!byDay.containsKey(row.day)) {
                 dailyColumn(candidate.key, row)?.let {
-                    byDay[row.day] = CandidateRow(row.day, it, sleepTotalKey && bareSleepAggregate(row))
+                    byDay[row.day] = CandidateRow(
+                        row.day, it,
+                        (sleepTotalKey && bareSleepAggregate(row)) ||
+                            com.noop.intervals.RunnerRest.weakDerivedScore(candidate.key, candidate.source), // Fork
+                    )
                 }
             }
         }
