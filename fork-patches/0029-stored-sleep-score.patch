@@ -1,0 +1,52 @@
+diff --git a/android/app/src/main/java/com/noop/analytics/IntelligenceEngine.kt b/android/app/src/main/java/com/noop/analytics/IntelligenceEngine.kt
+index 948f7a0..b43a3a3 100644
+--- a/android/app/src/main/java/com/noop/analytics/IntelligenceEngine.kt
++++ b/android/app/src/main/java/com/noop/analytics/IntelligenceEngine.kt
+@@ -1703,7 +1703,7 @@ object IntelligenceEngine {
+             if (recoveryTraceSink != null) {
+                 for (line in recoveryTraceLines(daily, baselines2)) recoveryTraceSink(line)
+             }
+-            RestScorer.restFromDaily(daily)?.let { rest ->
++            RestScorer.restFromDaily(com.noop.intervals.RunnerRest.asComputed(daily, computedId))?.let { rest -> // Fork
+                 restRows.add(MetricSeriesRow(deviceId = computedId, day = daily.day, key = "sleep_performance", value = rest))
+             }
+             // #103: persist the SpO₂ candidate @82 nightly mean to metricSeries as "spo2_candidate" so the
+diff --git a/android/app/src/main/java/com/noop/intervals/RunnerSleep.kt b/android/app/src/main/java/com/noop/intervals/RunnerSleep.kt
+index 64c5546..d04da17 100644
+--- a/android/app/src/main/java/com/noop/intervals/RunnerSleep.kt
++++ b/android/app/src/main/java/com/noop/intervals/RunnerSleep.kt
+@@ -189,6 +189,14 @@ object RunnerRest {
+     fun weakDerivedScore(key: String, source: String): Boolean =
+         key == "sleep_performance" && !source.endsWith("-noop")
+ 
++    /**
++     * Build 29: the engine builds each night with a blank deviceId and stamps "<id>-noop" only when it
++     * saves the row, so the stored sleep score was worked out before [applies] could see the -noop id
++     * and fell back to NOOP's original formula (Today 87 vs Sleep tab 81). Stamp the id before scoring.
++     */
++    fun asComputed(d: DailyMetric, computedId: String): DailyMetric =
++        if (d.deviceId.isEmpty()) d.copy(deviceId = computedId) else d
++
+     /** The score, rounded like NOOP's (2 decimals), or null when this formula does not apply. */
+     fun score(d: DailyMetric, consistency: Double? = null): Double? {
+         val p = parts(d, consistency) ?: return null
+diff --git a/android/app/src/test/java/com/noop/intervals/RunnerSleepTest.kt b/android/app/src/test/java/com/noop/intervals/RunnerSleepTest.kt
+index 983d6ec..61d5709 100644
+--- a/android/app/src/test/java/com/noop/intervals/RunnerSleepTest.kt
++++ b/android/app/src/test/java/com/noop/intervals/RunnerSleepTest.kt
+@@ -118,4 +118,15 @@ class RunnerSleepTest {
+         // A day only the raw row has still shows a score.
+         assertEquals(70.0, resolved.first { it.day == "2026-12-01" }.value, 1e-9)
+     }
++
++    // Build 29: the stored score was computed on a night with a blank id, so it used NOOP's formula.
++    @Test fun storedScoreUsesRunnerFormula() {
++        val blank = night("", 7)
++        val noopFormula = com.noop.analytics.RestScorer.restFromDaily(blank)!!
++        val stored = com.noop.analytics.RestScorer.restFromDaily(RunnerRest.asComputed(blank, "my-whoop-noop"))!!
++        assertEquals(RunnerRest.score(night("my-whoop-noop", 7))!!, stored, 1e-9)
++        assertTrue(noopFormula != stored)
++        // An already-stamped row is left alone.
++        assertEquals("my-whoop", RunnerRest.asComputed(night("my-whoop", 7), "x-noop").deviceId)
++    }
+ }
