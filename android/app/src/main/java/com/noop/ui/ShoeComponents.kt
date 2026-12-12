@@ -180,6 +180,9 @@ private fun ShoeEditorDialog(
     val valid = name.isNotBlank() && base != null && base >= 0 && (base + add) >= 0
 
     AlertDialog(
+        // Fork: Ridge sheet colours and corners
+        containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
         onDismissRequest = onDismiss,
         title = { Text(if (isNew) "Add shoes" else "Edit shoes") },
         text = {
@@ -251,6 +254,9 @@ private fun ShoeEditorDialog(
 
     if (confirmDelete) {
         AlertDialog(
+            // Fork: Ridge sheet colours and corners
+            containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete \"${shoe.name}\"?") },
             text = { Text("Its mileage is removed. Your runs stay in NOOP. Use Retired instead to keep the miles.") },
@@ -272,6 +278,9 @@ internal fun ShoePickerDialog(selectedId: String?, onDismiss: () -> Unit, onPick
     val shoes = remember { ShoeStore.activeShoes(context) }
     val runs = remember { ShoeStore.runs(context) }
     AlertDialog(
+        // Fork: Ridge sheet colours and corners
+        containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
         onDismissRequest = onDismiss,
         title = { Text("Shoes for this run") },
         text = {

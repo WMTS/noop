@@ -1,5 +1,7 @@
 package com.noop.ui
 
+import com.noop.ui.ridge.RidgeSegmentedPills
+import com.noop.ui.ridge.RidgeToggle
 import com.noop.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
@@ -147,8 +149,11 @@ fun StartWorkoutSheet(
     }
 
     AlertDialog(
+        // Fork: Ridge sheet colours and corners
+        containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
         onDismissRequest = onDismiss,
-        title = { Text(uiString(R.string.l10n_workout_start_start_a_workout_32caf94d)) },
+        title = { Text(uiString(R.string.l10n_workout_start_start_a_workout_32caf94d), style = RidgeType.titleLg) }, // Fork: Ridge serif title
         text = {
             Column {
                 OutlinedTextField(
@@ -185,7 +190,7 @@ fun StartWorkoutSheet(
                 ) {
                     Text(uiString(R.string.l10n_workout_start_track_gps_route_133861c5), style = NoopType.body, color = Palette.textPrimary)
                     Spacer(Modifier.weight(1f))
-                    Switch(checked = gpsOn, onCheckedChange = { gpsOn = it })
+                    RidgeToggle(checked = gpsOn, onCheckedChange = { gpsOn = it })
                 }
                 // Fork: attach an interval program to this workout.
                 Row(
@@ -286,6 +291,9 @@ fun StartWorkoutSheet(
     }
     if (pickingHrCap) {
         AlertDialog(
+            // Fork: Ridge sheet colours and corners
+            containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
             onDismissRequest = { pickingHrCap = false },
             title = { Text("Heart rate alert") },
             text = {

@@ -357,6 +357,9 @@ internal fun IntervalProgramPickerDialog(
     var reps by remember { mutableIntStateOf(0) }
     val pick = chosen
     AlertDialog(
+        // Fork: Ridge sheet colours and corners
+        containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
         onDismissRequest = onDismiss,
         title = { Text(pick?.name ?: title) },
         text = {

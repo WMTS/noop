@@ -1,5 +1,7 @@
 package com.noop.ui
 
+import com.noop.ui.ridge.RidgeSegmentedPills
+import com.noop.ui.ridge.RidgeToggle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -59,21 +61,21 @@ internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, t
         // Fork (Rick): miles or kilometres for this and later workouts (the same setting as Settings > Units).
         val unitCtx = LocalContext.current
         var distUnit by remember { mutableStateOf(UnitPrefs.distanceSystem(unitCtx)) }
-        SegmentedPillControl(
+        RidgeSegmentedPills(
             items = listOf(UnitSystem.IMPERIAL, UnitSystem.METRIC),
-            selection = distUnit,
+            selected = distUnit,
             label = { if (it == UnitSystem.IMPERIAL) "Miles" else "Kilometers" },
             onSelect = { distUnit = it; NoopPrefs.setDistanceUnitSystem(unitCtx, it) },
             modifier = Modifier.fillMaxWidth(),
-            adaptsToAvailableWidth = true,
+            fill = true,
         )
-        SegmentedPillControl(
+        RidgeSegmentedPills(
             items = listOf(false, true),
-            selection = indoor,
+            selected = indoor,
             label = { if (it) "Indoor track" else "Outdoor (GPS)" },
             onSelect = onIndoorChange,
             modifier = Modifier.fillMaxWidth(),
-            adaptsToAvailableWidth = true,
+            fill = true,
         )
         if (indoor) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -91,7 +93,7 @@ internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, t
             var tapLaps by remember { mutableStateOf(IndoorTrackStore.doubleTapLaps(context)) }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text("Double-tap counts laps", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
-                Switch(checked = tapLaps, onCheckedChange = { tapLaps = it; IndoorTrackStore.setDoubleTapLaps(context, it) })
+                RidgeToggle(checked = tapLaps, onCheckedChange = { tapLaps = it; IndoorTrackStore.setDoubleTapLaps(context, it) })
             }
             Text(
                 if (tapLaps) "GPS stays off. Double-tap your WHOOP at each lap (it buzzes and the phone calls the lap), or count them yourself. Running can trigger extra taps. Confirm the number when you press End; you can fix it later from the saved workout."
@@ -113,16 +115,16 @@ private fun DistanceCueRow(distUnit: UnitSystem) {
     val unit = if (distUnit == UnitSystem.IMPERIAL) "mi" else "km"
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Text("Distance call-outs", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
-        Switch(checked = on, onCheckedChange = { on = it; com.noop.intervals.DistanceCuePrefs.setEnabled(context, it) })
+        RidgeToggle(checked = on, onCheckedChange = { on = it; com.noop.intervals.DistanceCuePrefs.setEnabled(context, it) })
     }
     if (on) {
-        SegmentedPillControl(
+        RidgeSegmentedPills(
             items = com.noop.intervals.DistanceCuePrefs.STEPS,
-            selection = step,
+            selected = step,
             label = { "Every " + IndoorLaps.trim(it) + " " + unit },
             onSelect = { step = it; com.noop.intervals.DistanceCuePrefs.setStep(context, it) },
             modifier = Modifier.fillMaxWidth(),
-            adaptsToAvailableWidth = true,
+            fill = true,
         )
         Text(
             "Your phone says the distance, the time for that stretch and your average heart rate over it.",
@@ -134,7 +136,7 @@ private fun DistanceCueRow(distUnit: UnitSystem) {
     var totalText by remember { mutableStateOf(IndoorLaps.trim(com.noop.intervals.DistanceCuePrefs.returnTotal(context))) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Text("Out and back", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
-        Switch(checked = back, onCheckedChange = { back = it; com.noop.intervals.DistanceCuePrefs.setReturnOn(context, it) })
+        RidgeToggle(checked = back, onCheckedChange = { back = it; com.noop.intervals.DistanceCuePrefs.setReturnOn(context, it) })
     }
     if (back) {
         val total = totalText.toDoubleOrNull()?.takeIf { it > 0 }
@@ -189,6 +191,9 @@ internal fun IndoorTrackPickerDialog(selectedId: String?, onDismiss: () -> Unit,
     }
 
     AlertDialog(
+        // Fork: Ridge sheet colours and corners
+        containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
         onDismissRequest = onDismiss,
         title = { Text("Indoor track") },
         text = {
@@ -237,6 +242,9 @@ internal fun IndoorTrackEditorDialog(
     val valid = name.isNotBlank() && if (byMeters) IndoorLaps.validLapMeters(number) else IndoorLaps.validLapsPerMile(number)
 
     AlertDialog(
+        // Fork: Ridge sheet colours and corners
+        containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
         onDismissRequest = onDismiss,
         title = { Text(if (track == null) "Add a track" else "Edit track") },
         text = {
@@ -245,13 +253,13 @@ internal fun IndoorTrackEditorDialog(
                     value = name, onValueChange = { name = it.take(40) },
                     label = { Text("Name (e.g. YMCA)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
-                SegmentedPillControl(
+                RidgeSegmentedPills(
                     items = listOf(false, true),
-                    selection = byMeters,
+                    selected = byMeters,
                     label = { if (it) "Metres per lap" else "Laps per mile" },
                     onSelect = { byMeters = it },
                     modifier = Modifier.fillMaxWidth(),
-                    adaptsToAvailableWidth = true,
+            fill = true,
                 )
                 OutlinedTextField(
                     value = value, onValueChange = { value = it.take(8) },
@@ -283,6 +291,9 @@ internal fun IndoorTrackEditorDialog(
     )
     if (confirmDelete && onDelete != null) {
         AlertDialog(
+            // Fork: Ridge sheet colours and corners
+            containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete this track?") },
             text = { Text("Past workouts keep their laps and distance.") },
@@ -423,6 +434,9 @@ internal fun IndoorLapsSection(
         var text by remember { mutableStateOf(r.count.toString()) }
         val n = text.toIntOrNull()
         AlertDialog(
+            // Fork: Ridge sheet colours and corners
+            containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
             onDismissRequest = { editing = false },
             title = { Text("Laps on ${r.trackName.ifBlank { "the track" }}") },
             text = {

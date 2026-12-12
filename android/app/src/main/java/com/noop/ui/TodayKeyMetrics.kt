@@ -486,7 +486,8 @@ internal fun MetricGrid(
     }
     // S5: slice from the FRONT of the saved order so a pinned/selected tile is never dropped or reordered
     // (#251); only the tail folds behind the expander. Mirrors the iOS visibleKeyMetrics prefix(cap).
-    val hasOverflow = allTiles.size > METRICS_COLLAPSED_CAP
+    // Fork (Rick): every enabled tile shows; Edit already chooses which ones, so no Show all / Show fewer.
+    val hasOverflow = false
     val tiles = if (metricsExpanded || !hasOverflow) allTiles else allTiles.take(METRICS_COLLAPSED_CAP)
 
     // iOS `keyMetricsSection` LazyVGrid: 3 columns, spacing 8. Build from rows so tile heights tile uniformly

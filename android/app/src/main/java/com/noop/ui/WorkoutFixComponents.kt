@@ -79,6 +79,9 @@ internal fun WorkoutFixSection(vm: AppViewModel, row: WorkoutRow, divider: @Comp
         val counts = remember { StartPrefs.counts(context) }
         val sports = remember { StartPrefs.orderByUse(WorkoutSport.all, { it.name }, counts) }
         AlertDialog(
+            // Fork: Ridge sheet colours and corners
+            containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
             onDismissRequest = { pickingSport = false },
             title = { Text("Workout type") },
             text = {
@@ -118,6 +121,9 @@ internal fun WorkoutFixSection(vm: AppViewModel, row: WorkoutRow, divider: @Comp
         var text by remember { mutableStateOf("") }
         val n = text.toIntOrNull()
         AlertDialog(
+            // Fork: Ridge sheet colours and corners
+            containerColor = Ridge.sheetTop, titleContentColor = Ridge.ink, textContentColor = Ridge.ink,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusXl),
             onDismissRequest = { lapTrack = null },
             title = { Text("Laps on ${track.name.ifBlank { "the track" }}") },
             text = {
