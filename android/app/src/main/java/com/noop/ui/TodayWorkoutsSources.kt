@@ -55,14 +55,18 @@ internal fun TodayWorkoutsSection(
     onOpenWorkouts: () -> Unit,
     /** RS-5a: a tapped nap opens the nap editor (the main sleep still opens Sleep). */
     onEditNap: (com.noop.data.SleepSession) -> Unit = {},
+    /** Fork (Rick): when set (Today), list this week's workouts, Sunday to Saturday, instead of the day's activities. */
+    weekWorkouts: List<WorkoutRow>? = null,
 ) {
     // C-06 (Main.dc.html "Today · Activities"): the selected day's activities only, product owner C06-1.
     // Sleep counts as an activity, so a day with a night is never empty. Chronological, sleep first.
-    val activities = day?.let { todayActivities(it) }.orEmpty()
-    if (activities.isEmpty()) return
+    val activities = if (weekWorkouts != null) {
+        runnerThisWeekWorkouts(weekWorkouts).map { TodayActivity.Workout(it) }
+    } else day?.let { todayActivities(it) }.orEmpty()
+    if (activities.isEmpty() && weekWorkouts == null) return
 
     RidgeSectionHeader(
-        title = stringResource(R.string.today_activities),
+        title = if (weekWorkouts != null) "Your Workouts This Week" else stringResource(R.string.today_activities),
     ) {
         Text(
             stringResource(R.string.today_all_workouts) + " ›",
@@ -77,6 +81,13 @@ internal fun TodayWorkoutsSection(
     // #1694: the feed was read-only, so the only way to a session's detail was More > Workouts. The
     // tap opens the SAME read-only WorkoutDetailSheet the Workouts list uses — nothing there can edit
     // or delete, so a tap from Today carries no risk that list does not already carry.
+    if (weekWorkouts != null) {
+        Text(runnerWeekRangeLabel(), style = RidgeType.bodySm, color = Ridge.inkMuted) // Fork (Rick)
+        if (activities.isEmpty()) {
+            Text("No workouts yet this week.", style = RidgeType.bodySm, color = Ridge.inkMuted)
+            return
+        }
+    }
     // Noop Ridge: the feed is ListRows inside one neutral glass card, hairlines between rows.
     Column(
         modifier = Modifier

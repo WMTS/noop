@@ -121,7 +121,8 @@ internal fun ScoreHeroRow(
     val heroVesselsAnimated =
         recovery != null || strain != null || restScore != null || lastScoredCharge != null
 
-    Box(
+    // Fork (Rick): a Column (was a Box) so the Charge scale can sit under the rings.
+    Column(
         modifier = Modifier
             .fillMaxWidth(),
     ) {
@@ -295,6 +296,8 @@ internal fun ScoreHeroRow(
                 }
             }
         }
+        // Fork (Rick): DEPLETED / LOW / STEADY / STRONG / PUSH, today's word coloured and larger.
+        RunnerChargeScale(recovery ?: lastScoredCharge?.value)
     }
 }
 

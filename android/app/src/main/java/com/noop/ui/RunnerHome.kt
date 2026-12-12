@@ -1,6 +1,9 @@
 package com.noop.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,40 +32,37 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 internal fun StartWorkoutEntryCard(onOpen: () -> Unit) {
     val context = LocalContext.current
     val shoe = com.noop.intervals.ShoeStore.find(context, com.noop.intervals.ShoeStore.defaultId(context))
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    // One-time setup checklist for a new NOOP Runner user (hidden once done or dismissed).
-    RunnerSetupChecklist()
-    NoopCard(
-        tint = Palette.accent,
-        modifier = Modifier.clickable(onClick = onOpen),
+    // Ridge look: one glass card, like the Activities list.
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Ridge.space4),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Ridge.radiusLg))
+            .ridgeGlass(radius = Ridge.radiusLg)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = Ridge.space5, vertical = Ridge.space4),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(
-                Icons.AutoMirrored.Filled.DirectionsRun,
-                contentDescription = null,
-                tint = Palette.accent,
-                modifier = Modifier.size(22.dp),
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Start workout", style = NoopType.headline, color = Palette.textPrimary)
-                Text(
-                    "Outdoor or indoor track, intervals, HR alert" + (shoe?.let { " and shoes (${it.name})" } ?: " and shoes"),
-                    style = NoopType.footnote,
-                    color = Palette.textTertiary,
-                )
-            }
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = Palette.textTertiary,
-                modifier = Modifier.size(20.dp),
+        Icon(
+            Icons.AutoMirrored.Filled.DirectionsRun,
+            contentDescription = null,
+            tint = Ridge.effort,
+            modifier = Modifier.size(26.dp),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Start workout", style = RidgeType.listTitle, color = Ridge.ink)
+            Text(
+                "Outdoor or indoor track, intervals, HR alert" + (shoe?.let { " and shoes (${it.name})" } ?: " and shoes"),
+                style = RidgeType.bodySm,
+                color = Ridge.inkMuted,
             )
         }
-    }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = Ridge.inkMuted,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

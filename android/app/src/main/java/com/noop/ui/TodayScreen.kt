@@ -706,6 +706,8 @@ fun TodayScreen(
     // here (null ↔ runner only — the per-second snapshot is scoped inside the entry card) so a running
     // session keeps its way-back-in card even if the beta flag was just switched off.
     var showLiveSession by remember { mutableStateOf(false) }
+    // Fork (NOOP Runner): the live-session slot is the Start workout card.
+    var showStartWorkout by remember { mutableStateOf(false) }
     val liveSessionsEnabled = remember { LiveSessionPrefs.enabled(context) }
     val activeLiveSession by LiveSessionRunner.active.collectAsStateWithLifecycle()
     // S4: the Synthesis scale folds away on tap. Noop Ridge opens it by default (the word and guidance show
@@ -907,7 +909,15 @@ fun TodayScreen(
     // to pin Rest to the weeks-old series tail forever while Charge advanced; if that tail is stale, it falls
     // through to null so the Rest ring shows its needs-a-tracked-night state instead of a frozen number. R1b: the
     // rule lives in the registry's REST (freshRestScore over the newest night); Today reads its value.
-    val restScoreForDay = ui.restScore
+    // Fork (Rick): the Sleep ring shows the Sleep tab's own score for this night (the same registry call as
+    // RidgeSleepScoreCardHost), so the two screens never disagree. Rest is only the fallback when no Sleep score exists.
+    var forkSleepScore by remember(selectedDayKey) { mutableStateOf<Double?>(null) }
+    LaunchedEffect(selectedDayKey, days) {
+        forkSleepScore = withContext(Dispatchers.Default) {
+            runCatching { com.noop.metrics.V10MetricRegistry(registryInputsFor(viewModel)).value(com.noop.metrics.MetricId.SLEEP_SCORE, com.noop.metrics.DayKey.of(selectedDayKey)).value }.getOrNull()
+        }
+    }
+    val restScoreForDay = forkSleepScore ?: ui.restScore
 
     // The Rest tile's SPARKLINE series (#614 follow-up). The Rest tile's NUMBER is the Rest composite
     // (0–100) from `sleep_performance` above, but its mini-graph used to plot raw sleep MINUTES
@@ -1531,7 +1541,9 @@ fun TodayScreen(
             }
             val sectionVisible = when (section) {
                 TodaySection.LIVE_SESSION ->
-                    selectedDayOffset == 0 && (liveSessionsEnabled || activeLiveSession != null)
+                    // Fork (Rick): always on Today as the Start workout card, hidden while a workout runs
+                    // (the in-progress card is the way back in then).
+                    selectedDayOffset == 0 && (activeWorkout == null || activeLiveSession != null)
                 // Noop Ridge: Your cards, the journal widget and Recovery vitals are off the home page. Their
                 // sections keep their place in a saved order (see TodaySection.notOnToday) but emit nothing.
                 in TodaySection.notOnToday -> false
@@ -1627,7 +1639,9 @@ fun TodayScreen(
                         // session keeps the card visible regardless (it is the designed way back into the
                         // dismissed session dialog, see LiveSessionRunner's lifetime note). The gate lives
                         // at the loop level (sectionVisible) so a gated-off section emits no item.
-                        TodaySection.LIVE_SESSION -> LiveSessionEntryCard(
+                        TodaySection.LIVE_SESSION -> if (activeLiveSession == null) {
+                            StartWorkoutEntryCard(onOpen = { showStartWorkout = true })
+                        } else LiveSessionEntryCard(
                             onOpen = {
                                 // Only BEGIN when nothing is in flight: an active runner (running, or ended
                                 // and holding its unseen summary) is simply re-presented, never displaced —
@@ -1746,6 +1760,8 @@ fun TodayScreen(
                         ) {
                             TodayWorkoutsSection(
                                 day = dayActivity,
+                                // Fork (Rick): on today, this week's workouts (Sunday to Saturday).
+                                weekWorkouts = if (selectedDayOffset == 0) footer.recentWorkouts else null,
                                 onSelect = { selectedWorkoutRow = it },
                                 onOpenSleep = onOpenSleep,
                                 onOpenWorkouts = onOpenWorkouts,
@@ -1965,6 +1981,9 @@ fun TodayScreen(
     // screen: the runner (held in LiveSessionRunner.active, ticking on the app-wide viewModelScope)
     // keeps guarding, and the entry card above re-opens the same session. Only "End session" + the
     // summary's "Done" (inside the screen) actually finish and clear it.
+    if (showStartWorkout) {
+        StartWorkoutSheet(vm = viewModel, onDismiss = { showStartWorkout = false })
+    }
     if (showLiveSession) {
         Dialog(
             onDismissRequest = { showLiveSession = false },
