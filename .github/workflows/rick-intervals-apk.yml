@@ -5,14 +5,14 @@ name: NOOP Runner APK
 
 on:
   push:
-    branches: [rick-intervals]
+    branches: [rick-intervals, runner-ridge-wip]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: rick-intervals-apk
+  group: rick-intervals-apk-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -57,10 +57,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/full/debug/*.apk NOOP-Runner.apk
-          gh release delete intervals-latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
-          gh release create intervals-latest NOOP-Runner.apk \
+          # Only rick-intervals updates the download your phone uses; other branches publish a test release.
+          REL=intervals-latest; [ "$GITHUB_REF_NAME" = rick-intervals ] || REL="test-$GITHUB_REF_NAME"
+          gh release delete "$REL" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$REL" NOOP-Runner.apk \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "NOOP Runner (latest build)" \
+            --title "NOOP Runner ($REL)" \
             --notes "Built from ${GITHUB_SHA::7}. Download NOOP-Runner.apk on your phone and install."
       # Failure logs go to a public release asset so they can be read without signing in.
       - name: Publish build log on failure
@@ -70,7 +72,7 @@ jobs:
         run: |
           [ -f build.log ] || echo "Gradle did not run. Check the 'Apply pending patches' step." > build.log
           grep -E "^e: |error:|FAILED|What went wrong" -A3 build.log > errors.txt || true
-          gh release delete intervals-build-log --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
-          gh release create intervals-build-log build.log errors.txt \
+          gh release delete "intervals-build-log-$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "intervals-build-log-$GITHUB_REF_NAME" build.log errors.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "NOOP Runner build log (failed)" --notes "Failed build ${GITHUB_SHA::7}"
