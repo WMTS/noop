@@ -1204,6 +1204,9 @@ class WhoopRepository(
     suspend fun upsertJournal(rows: List<JournalEntry>) = dao.upsertJournal(rows)
     suspend fun upsertWorkouts(rows: List<WorkoutRow>) = dao.upsertWorkouts(rows)
 
+    /** Fork (Rick): remove one workout row by its exact key, with no dismissal marker (used when its type changes). */
+    suspend fun forkDeleteWorkoutRow(row: WorkoutRow) = dao.deleteWorkoutByKey(row.deviceId, row.startTs, row.sport)
+
     /**
      * Persist analytics-derived fields onto workouts the user already logged. This is deliberately
      * append/update-only: unlike the retired detected-row reconciliation, an empty or interrupted pass

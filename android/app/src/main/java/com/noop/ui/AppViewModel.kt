@@ -1761,6 +1761,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     repository.upsertWorkouts(listOf(row.copy(sport = sport, energyKcal = est?.grossKcal ?: row.energyKcal)))
+                    // The type is part of a workout's key, so the old row has to go or the change leaves a copy.
+                    if (sport != row.sport) repository.forkDeleteWorkoutRow(row)
+                    loadWorkouts()
                     if (com.noop.intervals.ShoeMath.defaultsToShoe(sport) &&
                         com.noop.intervals.ShoeStore.shoeForRun(appContext, row.startTs) == null
                     ) {
