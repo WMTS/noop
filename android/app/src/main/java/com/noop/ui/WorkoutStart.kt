@@ -155,14 +155,15 @@ fun StartWorkoutSheet(
         onDismissRequest = onDismiss,
         title = { Text(uiString(R.string.l10n_workout_start_start_a_workout_32caf94d), style = RidgeType.titleLg) }, // Fork: Ridge serif title
         text = {
-            Column {
+            // Fork (Rick): the options below the sport list scroll too (Ridge pills and toggles are taller).
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it },
                     label = { Text(uiString(R.string.l10n_workout_start_search_sport_004b7928)) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Column(
-                    modifier = Modifier.heightIn(max = 240.dp)
+                    modifier = Modifier.heightIn(max = 200.dp)
                         .simpleVerticalScrollbar(sportScroll)
                         .verticalScroll(sportScroll),
                 ) {
