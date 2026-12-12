@@ -914,6 +914,14 @@ fun SettingsScreen(
             }
         }
 
+        // Fork (Rick): shoe mileage tracker.
+        ShoesSettingsCard()
+        // Fork (Rick): heart-rate reserve zones and max HR from workouts.
+        RunnerHrSettingsCard(vm, rev) { rev++ }
+        // Fork (Rick): Strava upload and a chest strap for workouts, set up per phone.
+        StravaSettingsCard()
+        ChestStrapSettingsCard(vm)
+
         // --- Daily cycle ---
         SettingsCard(
             icon = Icons.Filled.Autorenew,

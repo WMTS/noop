@@ -68,6 +68,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- K14: haptic feedback (vibration) when a Coach reply arrives. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Fork addition: keeps the CPU awake while an interval session runs with the screen off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Smart alarm (#207). The guaranteed wake is an exact OS alarm scheduled via AlarmManager,
          independent of Bluetooth and the app being alive. SCHEDULE_EXACT_ALARM (API 31-32) is
@@ -123,6 +125,8 @@
     <uses-permission android:name="android.permission.health.WRITE_DISTANCE" />
     <!-- Item 17: without this Health Connect only returns the last 30 days before the first grant. -->
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
+    <!-- Fork (Rick): active calories for each workout. -->
+    <uses-permission android:name="android.permission.health.WRITE_ACTIVE_CALORIES_BURNED" />
     <uses-permission android:name="android.permission.health.READ_VO2_MAX" />
     <uses-permission android:name="android.permission.health.READ_WEIGHT" />
     <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
@@ -388,6 +392,26 @@
              raises a low-key notification. Not exported. -->
         <receiver
             android:name="com.noop.alarm.WindDownReceiver"
+            android:exported="false" />
+
+        <!-- Fork (Rick): receives Strava's sign-in redirect (noop-runner://localhost/strava?code=...). -->
+        <activity
+            android:name="com.noop.intervals.StravaAuthActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="noop-runner" android:host="localhost" />
+            </intent-filter>
+        </activity>
+
+        <!-- Fork (Rick): the Lap button in the indoor track notification. Not exported. -->
+        <receiver
+            android:name="com.noop.intervals.LapActionReceiver"
             android:exported="false" />
 
         <!-- Shares the strap log (a cache file) for bug reports. Not exported; read access is granted

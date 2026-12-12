@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Close
@@ -75,13 +76,14 @@ private enum class PrimerSection(
         title = uiString(R.string.l10n_how_noop_works_screen_how_your_sleep_is_sorted_6a8e82e0),
         body = "NOOP picks your main sleep as your longest real block, and (once it has " +
             "learned your usual hours) the one nearest your normal sleep time. Everything " +
-            "else that day is a nap. You can always edit bed and wake times.",
+            "else that day is a nap. NOOP Runner also ends the night when your strap sees you walking and " +
+            "your heart rate does not settle back to sleeping levels. You can always edit bed and wake times.",
         icon = Icons.Filled.Bedtime,
     ),
     SCORES(
         eyebrowRes = R.string.primer_eyebrow_scores,
         title = uiString(R.string.l10n_how_noop_works_screen_how_your_scores_work_21a0e2be),
-        body = "Charge, Effort and Rest are scored on your own device from your strap data. " +
+        body = "Charge, Effort and Sleep (the Rest score in some screens) are scored on your own device from your strap data. " +
             "Charge needs about four nights of sleep to learn your baseline (that's \"Calibrating\", " +
             "counted as nights of 4 on the ring), and keeps sharpening over your first couple of weeks. " +
             "On a WHOOP 5 or MG the strap banks little history, so that count can sit at 0 of 4 until you " +
@@ -101,6 +103,24 @@ private enum class PrimerSection(
             "actually measured. The \"What shaped it\" breakdown under the Charge ring shows each signal's " +
             "point contribution.",
         icon = Icons.Filled.Calculate,
+    ),
+    // Fork (Rick): how NOOP Runner measures runs and workouts.
+    RUNNING(
+        title = "How runs and workouts are measured",
+        body = "Distance is your GPS route, with standing-still wobble smoothed out (each fix is averaged " +
+            "with the two before it and distance only builds after you move 4 m). On an indoor track, GPS is " +
+            "off and distance is the laps you tap times your track's lap length. Runs and walks with a " +
+            "distance get calories from the ACSM running and walking equations, about 1 kcal per kg per km " +
+            "running and half that walking, plus a climbing term from the elevation the barometer (or GPS) " +
+            "recorded. Without a distance, calories come from heart rate. Heart-rate zones are a percentage " +
+            "of your max heart rate, or, if you turn it on in Settings > Runner heart rate, of your heart-rate " +
+            "reserve (resting to max, using your strap's 7-day resting heart rate). Max heart rate is the age " +
+            "formula (208 - 0.7 x age) until you set one, and NOOP Runner suggests one from the highest heart " +
+            "rate you held for 15 seconds in a workout. With a chest strap chosen in Settings, workout heart rate " +
+            "comes from the strap while it is connected and from the WHOOP otherwise. Strava uploads send the same " +
+            "heart rate, laps and route as a TCX file. The HR alert can watch a ceiling, a floor or both; the floor " +
+            "waits out your warm-up and interval rest steps. Each recorded workout lists how its numbers were worked out.",
+        icon = Icons.AutoMirrored.Filled.DirectionsRun,
     ),
     RECORDING(
         eyebrowRes = R.string.primer_eyebrow_recording,
@@ -132,6 +152,7 @@ private enum class PrimerSection(
             SLEEP -> Palette.metricPurple        // sleep world
             SCORES -> Palette.accent             // the daily scores' gold
             SCORE_RECIPE -> Palette.chargeColor  // the Charge world the recipe explains
+            RUNNING -> Palette.accent            // Fork: runs and workouts
             RECORDING -> Palette.metricCyan      // live / sensor signal
             ON_DEVICE -> Palette.metricCyan      // the phone itself, beside recording
             PROVENANCE -> Palette.metricCyan     // the By-Day provenance badge tint

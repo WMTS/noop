@@ -673,6 +673,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  is already current so a ViewModel recreated right after a double-tap (e.g. a screen rotation, the
      *  process-owned BLE client keeps the old lastEvent) treats it as already-handled, not a fresh tap. */
     private var lastDispatchedEvent: String? = ble.state.value.lastEvent
+    /** Fork (Rick): event sequence last acted on, so back-to-back double-taps each count. */
+    private var lastDispatchedSeq: Long = ble.state.value.lastEventSeq
 
     // PHONE smart alarm (#207) — distinct from the strap-firmware buzz alarm above. The state lives in
     // its own [SmartAlarmStore]; the GUARANTEED wake is an exact OS alarm via [SmartAlarmScheduler],
@@ -884,6 +886,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // export can answer "what ran when". Idempotent — the stored last-seen version only advances
         // once the transition is recorded, so a background-only launch is caught on the next UI open.
         viewModelScope.launch { recordAppVersionChange() }
+        // Fork: resting HR for heart-rate reserve zones, and workout peaks for the max HR suggestion.
+        viewModelScope.launch { com.noop.intervals.RunnerHrSync.startup(appContext, profileStore, recentDays) }
+        forkScanPeaks(delayMs = 20_000)
+        forkStravaRetry() // Fork: send any Strava uploads that failed for lack of signal
         // #1121: re-arm the opt-in detailed-capture rolling log on launch, so a capture the user started
         // keeps going across the process being killed (this phone class is not battery-exempt and Android
         // kills the background BLE overnight — the very window a battery capture needs to span).
@@ -1489,8 +1495,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // MARK: - HR smoothing (median filter)
 
-    private fun ingestHr(raw: Int) {
+    private fun ingestHr(raw: Int, fromWorkoutStrap: Boolean = false) {
         if (raw <= 0) return
+        // Fork: while a chest strap feeds the workout, its readings replace the WHOOP's.
+        if (!fromWorkoutStrap && com.noop.intervals.WorkoutStrap.feedingWorkout()) return
         hrWindow.addLast(raw)
         while (hrWindow.size > hrWindowSize) hrWindow.removeFirst()
         val sorted = hrWindow.sorted()
@@ -1527,6 +1535,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val activeWorkout: StateFlow<ActiveWorkout?> = _activeWorkout.asStateFlow()
     private val _lastWorkout = MutableStateFlow<WorkoutRow?>(null)
     val lastWorkout: StateFlow<WorkoutRow?> = _lastWorkout.asStateFlow()
+
+    /** Fork: the workout that was just saved, so the app can open its detail right after End. */
+    private val _finishedWorkout = MutableStateFlow<WorkoutRow?>(null)
+    val finishedWorkout: StateFlow<WorkoutRow?> = _finishedWorkout.asStateFlow()
+    fun clearFinishedWorkout() { _finishedWorkout.value = null }
 
     /** One-shot: the Today "workout in progress" indicator card raises this (via [openActiveWorkout]) so the
      *  Live screen presents the in-exercise overlay for an ALREADY-RUNNING workout. The overlay normally only
@@ -1571,7 +1584,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Begin a workout for [sport]; start GPS route tracking when [gpsEnabled]. Single buzz confirms. */
-    fun startWorkout(sport: Sport = WorkoutSport.default, gpsEnabled: Boolean = false) {
+    fun startWorkout(
+        sport: Sport = WorkoutSport.default,
+        gpsEnabled: Boolean = false,
+        intervalProgram: com.noop.intervals.IntervalProgram? = null,
+        hrCapZone: Int = 0,
+        shoeId: String? = null,
+        indoorTrack: com.noop.intervals.IndoorTrack? = null,
+    ) {
         if (_activeWorkout.value != null) return
         _lastWorkout.value = null
         val startMs = System.currentTimeMillis()
@@ -1596,6 +1616,203 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // on relaunch (#529). GPS sessions are already covered by GpsSession's process durability.
             persistNonGpsWorkout(_activeWorkout.value)
         }
+        // Fork: hold the strap's live HR stream for the whole workout, not only while the live screen is
+        // open, so heart rate (and interval split HR) keeps recording if you back out of that screen.
+        // Uses the same ref-count as the screens, so it never cuts off a screen that still wants HR.
+        requestRealtimeHr()
+        // Fork: run an interval program alongside this workout; it records per-interval splits.
+        intervalProgram?.let { com.noop.intervals.IntervalEngine.start(appContext, it, linkedWorkoutStartMs = startMs) }
+        // Fork: log this run on a shoe now (0 distance), so a process kill mid-run still keeps the link;
+        // endWorkout fills in the final distance, a discarded run removes it again.
+        shoeId?.let { com.noop.intervals.ShoeStore.assign(appContext, startMs / 1000, it, 0.0) }
+        // Fork: zones follow the latest resting / max HR; record elevation gain on GPS workouts.
+        com.noop.intervals.RunnerHrSync.sync(appContext, profileStore)
+        if (gpsEnabled) com.noop.intervals.ElevationTracker.start(appContext)
+        // Fork (Rick): spoken distance, split and average heart rate every half mile on GPS workouts.
+        if (gpsEnabled) com.noop.intervals.DistanceCues.start(appContext)
+        // Fork: indoor track mode counts laps instead of GPS.
+        if (!gpsEnabled && indoorTrack != null) com.noop.intervals.IndoorLapSession.start(appContext, startMs, indoorTrack)
+        // Fork: connect the chosen chest strap for this workout (the WHOOP stays connected).
+        com.noop.intervals.WorkoutStrap.startForWorkout(appContext) { ingestHr(it, fromWorkoutStrap = true) }
+        // Fork: heart-rate alert (ceiling, floor, target average).
+        if (com.noop.intervals.HrCapPrefs.anyOn(appContext, hrCapZone)) {
+            com.noop.intervals.HrZoneGuard.start(appContext, hrCapZone, linkedWorkoutStartMs = startMs)
+        }
+    }
+
+    /** Fork: find each recent workout's sustained peak HR (once per workout) for the max HR suggestion. */
+    private fun forkScanPeaks(delayMs: Long = 0) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (delayMs > 0) delay(delayMs)
+            runCatching {
+                com.noop.intervals.MaxHrScan.run(
+                    appContext,
+                    workouts = { from, to -> repository.workoutsUnion(deviceId, from, to) },
+                    hr = { r -> repository.hrSamplesUnion(deviceId, r.startTs, r.endTs) },
+                )
+            }
+        }
+    }
+
+    /** Fork: the saved heart rate for a workout's window (for Strava and TCX export). */
+    private suspend fun forkHr(row: WorkoutRow): List<HrSample> =
+        runCatching { repository.hrSamplesUnion(deviceId, row.startTs, row.endTs) }.getOrDefault(emptyList())
+
+    /** Fork: upload a just-saved workout to Strava when this phone is set to. */
+    private fun forkStravaAuto(row: WorkoutRow) {
+        if (!com.noop.intervals.StravaSync.wantsAuto(appContext, row)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(3_000) // let the workout's heart rate land first
+            runCatching { com.noop.intervals.StravaSync.upload(appContext, row, forkHr(row)) }
+        }
+    }
+
+    /** Fork: retry Strava uploads that failed for lack of a connection. */
+    private fun forkStravaRetry() {
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(30_000)
+            for (ts in com.noop.intervals.StravaStore.pending(appContext)) {
+                val row = runCatching { repository.workoutsUnion(deviceId, ts - 1, ts + 1) }.getOrNull()
+                    ?.firstOrNull { it.startTs == ts } ?: continue
+                runCatching { com.noop.intervals.StravaSync.upload(appContext, row, forkHr(row)) }
+            }
+        }
+    }
+
+    /**
+     * Fork (Rick): correct an indoor track workout's lap count after it was saved. Updates the laps, the
+     * distance, the interval split distances, calories (ACSM, from the new distance) and the shoe's miles.
+     */
+    fun forkSetIndoorLaps(row: WorkoutRow, count: Int, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rec = com.noop.intervals.IndoorLapStore.load(appContext, row.startTs)
+                        ?: return@runCatching "This workout has no indoor laps."
+                    val newRec = rec.copy(count = count)
+                    com.noop.intervals.IndoorLapStore.save(appContext, row.startTs, newRec)
+                    val meters = newRec.meters
+                    com.noop.intervals.IndoorSplitFill.applyToSaved(appContext, row.startTs, meters, row.durationS, force = true)
+                    val splits = com.noop.intervals.IntervalSplitStore.load(appContext, row.startTs)?.splits.orEmpty()
+                    val est = com.noop.intervals.RunCalories.estimate(
+                        sport = row.sport, distanceM = meters, durationS = row.durationS ?: (row.endTs - row.startTs).toDouble(),
+                        weightKg = profileStore.weightKg, splits = splits,
+                    )
+                    val newRow = row.copy(distanceM = meters, energyKcal = est?.grossKcal ?: row.energyKcal)
+                    repository.upsertWorkouts(listOf(newRow))
+                    com.noop.intervals.ShoeStore.onRunEdited(appContext, row.startTs, row.startTs, meters)
+                    "Saved $count laps. Close and reopen this workout to see the new distance and calories."
+                }.getOrElse { "Couldn't save: ${it.message}" }
+            }
+            onResult(msg)
+        }
+    }
+
+    /**
+     * Fork (Rick): change a phone-recorded workout's type (e.g. started as Other by mistake). Calories are
+     * re-estimated from distance when the new sport has a distance formula; an on-foot sport with no shoe
+     * yet goes on the default pair.
+     */
+    fun forkChangeSport(row: WorkoutRow, sport: String, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dur = row.durationS ?: (row.endTs - row.startTs).toDouble()
+                    val splits = com.noop.intervals.IntervalSplitStore.load(appContext, row.startTs)?.splits.orEmpty()
+                    val est = row.distanceM?.let {
+                        com.noop.intervals.RunCalories.estimate(
+                            sport = sport, distanceM = it, durationS = dur, weightKg = profileStore.weightKg, splits = splits,
+                        )
+                    }
+                    repository.upsertWorkouts(listOf(row.copy(sport = sport, energyKcal = est?.grossKcal ?: row.energyKcal)))
+                    // The type is part of a workout's key, so the old row has to go or the change leaves a copy.
+                    if (sport != row.sport) repository.forkDeleteWorkoutRow(row)
+                    loadWorkouts()
+                    if (com.noop.intervals.ShoeMath.defaultsToShoe(sport) &&
+                        com.noop.intervals.ShoeStore.shoeForRun(appContext, row.startTs) == null
+                    ) {
+                        com.noop.intervals.ShoeStore.defaultId(appContext)?.let { id ->
+                            com.noop.intervals.ShoeStore.assign(appContext, row.startTs, id, row.distanceM ?: 0.0)
+                        }
+                    }
+                    "Changed to $sport. Close and reopen this workout to see it everywhere."
+                }.getOrElse { "Couldn't save: ${it.message}" }
+            }
+            onResult(msg)
+        }
+    }
+
+    /** Fork (Rick): add indoor laps to a run or walk saved without them (no GPS route, no laps yet). */
+    fun forkAddIndoorLaps(row: WorkoutRow, track: com.noop.intervals.IndoorTrack, count: Int, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.noop.intervals.IndoorLapStore.save(
+                        appContext, row.startTs,
+                        com.noop.intervals.IndoorLapStore.Record(track.name, track.lapMeters, track.lapsPerMile, 0, emptyList(), emptyList()),
+                    )
+                }.isSuccess
+            }
+            if (saved) forkSetIndoorLaps(row, count, onResult) else onResult("Couldn't save the laps.")
+        }
+    }
+
+    /** Fork (Rick): average heart rate for each timed indoor lap (windows in epoch ms); null where no samples. */
+    suspend fun forkLapAvgHr(row: WorkoutRow, windowsMs: List<Pair<Long, Long>>): List<Int?> = withContext(Dispatchers.IO) {
+        if (windowsMs.isEmpty()) return@withContext emptyList<Int?>()
+        val ids = WhoopRepository.workoutHrDeviceIds(row.source, row.deviceId, deviceId)
+        val samples = runCatching { repository.hrSamplesFor(ids, row.startTs, row.endTs, limit = 20_000) }.getOrDefault(emptyList())
+        windowsMs.map { (a, b) ->
+            val inLap = samples.filter { it.ts * 1000 >= a && it.ts * 1000 < b }
+            if (inLap.isEmpty()) null else inLap.sumOf { it.bpm } / inLap.size
+        }
+    }
+
+    /** Fork: "Send to Strava" on a saved workout. */
+    fun forkSendToStrava(row: WorkoutRow, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                runCatching { com.noop.intervals.StravaSync.upload(appContext, row, forkHr(row)) }
+                    .getOrElse { "Upload failed: ${it.message}" }
+            }
+            onResult(msg)
+        }
+    }
+
+    /** Fork: "Export TCX" on a saved workout (heart rate, laps, route) through the share sheet. */
+    fun forkExportWorkout(context: android.content.Context, row: WorkoutRow) {
+        viewModelScope.launch {
+            runCatching {
+                val file = withContext(Dispatchers.IO) {
+                    val tcx = com.noop.intervals.StravaSync.buildTcx(appContext, row, forkHr(row))
+                    java.io.File(java.io.File(appContext.cacheDir, "exports").apply { mkdirs() }, "noop-runner-${row.startTs}.tcx")
+                        .apply { writeText(tcx) }
+                }
+                val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "application/vnd.garmin.tcx+xml"
+                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "NOOP Runner workout")
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(android.content.Intent.createChooser(send, "Export workout"))
+            }.onFailure {
+                android.widget.Toast.makeText(context, "Couldn't export: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Fork: stop the heart-rate ceiling alert if it belongs to workout [w]. */
+    private fun stopHrGuardFor(w: ActiveWorkout) {
+        if (com.noop.intervals.HrZoneGuard.state.value.linkedWorkoutStartMs == w.startMs) {
+            com.noop.intervals.HrZoneGuard.stop()
+        }
+    }
+
+    /** Fork: true when the interval engine is attached to workout [w]. */
+    private fun intervalsLinkedTo(w: ActiveWorkout): Boolean {
+        val st = com.noop.intervals.IntervalEngine.state.value
+        return st.active && st.linkedWorkoutStartMs == w.startMs
     }
 
     /** Snapshot the in-flight NON-GPS workout to durable storage (#529). No-op for a GPS session (the
@@ -1671,6 +1888,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleWorkoutPause() {
         val w = _activeWorkout.value ?: return
         val now = System.currentTimeMillis()
+        if (intervalsLinkedTo(w)) {
+            if (w.pausedAtMs == null) com.noop.intervals.IntervalEngine.pause() else com.noop.intervals.IntervalEngine.resume()
+        }
+        if (com.noop.intervals.HrZoneGuard.state.value.linkedWorkoutStartMs == w.startMs) {
+            com.noop.intervals.HrZoneGuard.setPaused(w.pausedAtMs == null)
+        }
         val updated = if (w.pausedAtMs == null) {
             if (w.gpsEnabled) GpsSession.pause()
             w.copy(pausedAtMs = now)
@@ -1685,6 +1908,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Abort the active workout and discard all in-flight data. */
     fun discardWorkout() {
         val w = _activeWorkout.value ?: return
+        if (intervalsLinkedTo(w)) com.noop.intervals.IntervalEngine.stop(saveSplits = false)
+        stopHrGuardFor(w)
+        com.noop.intervals.ElevationTracker.stop() // Fork
+        com.noop.intervals.DistanceCues.stop() // Fork
+        com.noop.intervals.IndoorLapSession.discard(appContext) // Fork
+        com.noop.intervals.WorkoutStrap.stop() // Fork
+        releaseRealtimeHr()
+        com.noop.intervals.ShoeStore.unassign(appContext, w.startMs / 1000)
         _activeWorkout.value = null
         gpsJob?.cancel(); gpsJob = null
         activeWorkoutStore.clear()
@@ -1700,6 +1931,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  discarded quietly. Double-buzz confirms the save. */
     fun endWorkout() {
         val w = _activeWorkout.value ?: return
+        // Fork: stop the attached interval timer BEFORE the GPS session stops, so the step in progress
+        // gets its final distance. Splits are keyed by the same start second the WorkoutRow uses.
+        if (intervalsLinkedTo(w)) {
+            com.noop.intervals.IntervalEngine.stop(saveSplits = true, workoutStartTs = w.startMs / 1000)
+        }
+        stopHrGuardFor(w)
+        val forkClimb = com.noop.intervals.ElevationTracker.stop() // Fork: elevation gain, saved with the row below
+        com.noop.intervals.DistanceCues.stop() // Fork
+        val forkStrapUsed = com.noop.intervals.WorkoutStrap.stop() // Fork: did the chest strap supply heart rate?
+        releaseRealtimeHr()
         _activeWorkout.value = null
         gpsJob?.cancel(); gpsJob = null
         // Drop the durable non-GPS snapshot the instant the session ends — whether it saves below or is
@@ -1709,7 +1950,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // ViewModel was cleared mid-ride (screen off), so [w.track] may be stale. Stop it and take its
         // final track. A non-GPS workout has nothing in the session, so fall back to the local track. (#215)
         val track = if (w.gpsEnabled) GpsSession.stop() else w.track
-        val distanceM = if (w.gpsEnabled) RouteMath.totalMeters(track) else w.distanceM
+        // Fork: GPS distance is smoothed; an indoor track run's distance is its laps x lap length.
+        val distanceM = if (w.gpsEnabled) com.noop.intervals.RunDistance.meters(track)
+            else com.noop.intervals.IndoorLapSession.finish(appContext, w.startMs) ?: w.distanceM
         // If we promoted the foreground service ONLY to keep GPS tracking alive (the user hasn't opted
         // into the background connection), drop it now the route is finished — otherwise a lingering
         // "Connected" notification would outlive the workout. With background-connection on, leave it
@@ -1726,6 +1969,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     hrSamples = samples.size, gpsPoints = if (w.gpsEnabled) track.size else null,
                 )
             }
+            com.noop.intervals.ShoeStore.unassign(appContext, w.startMs / 1000)
             _lastWorkout.value = null
             return
         }
@@ -1743,6 +1987,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     gpsPoints = if (w.gpsEnabled) track.size else null,
                 )
             }
+            com.noop.intervals.ShoeStore.unassign(appContext, w.startMs / 1000)
             _lastWorkout.value = null
             return
         }
@@ -1771,15 +2016,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Calories.estimateBoutCalories(samples, currentProfile(), profileStore.hrMax.toDouble(), restingHR)
                 .first.takeIf { it > 0 }
         else null
+        // Fork (Rick): for runs and walks with a distance, cost energy from distance + time (ACSM), per
+        // interval step when there are splits, instead of heart rate alone. Falls back to the HR estimate.
+        // Fork (Rick): indoor laps are entered at the end, so share that distance over the interval steps.
+        if (!w.gpsEnabled) runCatching {
+            com.noop.intervals.IndoorSplitFill.applyToSaved(appContext, w.startMs / 1000, distanceM, activeDurationMs / 1000.0)
+        }
+        val forkFoot = com.noop.intervals.RunCalories.estimate(
+            sport = w.sport.name,
+            distanceM = distanceM.takeIf { it > 0 },
+            durationS = activeDurationMs / 1000.0,
+            weightKg = profileStore.weightKg,
+            splits = com.noop.intervals.IntervalSplitStore.load(appContext, w.startMs / 1000)?.splits.orEmpty(),
+            climbM = forkClimb?.gainM ?: 0.0,
+        )
+        val footKcal = forkFoot?.grossKcal
         val row = WorkoutRow(
             deviceId = deviceId, startTs = w.startMs / 1000, endTs = endMs / 1000,
             sport = w.sport.name, source = "manual", durationS = activeDurationMs / 1000.0,
-            energyKcal = energyKcal,
+            energyKcal = footKcal ?: energyKcal,
             avgHr = avg, maxHr = peak, strain = strain,
             distanceM = distanceM.takeIf { it > 0 },
             routePolyline = if (track.size >= 2) RouteMath.encode(track) else null,
         )
         _lastWorkout.value = row
+        // Fork: add this run's distance to the shoe it was logged on.
+        com.noop.intervals.ShoeStore.onRunEdited(appContext, row.startTs, row.startTs, row.distanceM)
+        forkClimb?.let { com.noop.intervals.ElevationStore.save(appContext, row.startTs, it) }
+        com.noop.intervals.RunMethodStore.save(
+            appContext, row.startTs,
+            calories = forkFoot?.method ?: if (energyKcal != null) "hr" else null,
+            gpsDistance = w.gpsEnabled && track.size >= 2,
+            hrSource = if (forkStrapUsed) com.noop.intervals.WorkoutStrap.selectedName(appContext).ifBlank { "chest strap" } else null,
+        )
         // Workouts & GPS test mode: one session-end summary tagged .workouts (the lastSessionSummary readout
         // source) carrying the captured HR window size, the duration, and the accepted GPS point count (the
         // final track), so the lifecycle of a saved session is visible end to end. Zero-cost when off.
@@ -1792,12 +2061,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         buzz(2, HapticPrefs.WORKOUT)
         viewModelScope.launch {
-            runCatching { repository.upsertWorkouts(listOf(row)) }
+            val saved = runCatching { repository.upsertWorkouts(listOf(row)) }.isSuccess // Fork: gate the finish hooks on the save
             // #528: persist the live 1 Hz workout HR into hrSample so it can export to Health Connect
             // at full resolution NOW (the HR export keeps workout-window samples un-decimated), instead
             // of only after the next strap offload sync. IGNORE-on-conflict makes a later sync of the
             // same seconds a no-op.
             runCatching { if (samples.isNotEmpty()) repository.insertHr(samples) }
+            // The Workouts screen collects this list even while the live capture sheet is open. Refresh
+            // after the row and HR are persisted so its sessions, stats and first-workout empty state
+            // update without leaving and re-entering the screen.
+            if (saved) loadWorkouts()
+            // Fork: show the finished workout's detail (after its row + HR are stored, so it is complete).
+            if (saved) _finishedWorkout.value = row
+            if (saved) forkScanPeaks()
+            if (saved) forkStravaAuto(row) // Fork: Strava upload, when this phone is set to
             if (_hcWriteback.value) {
                 runCatching { HealthConnectWriter.writeExercise(appContext, row, w.sport.exerciseType) }
                 // #528: export the just-captured HR series now (workout row already upserted above, so
@@ -2209,6 +2486,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun saveManualWorkout(row: WorkoutRow, replacing: WorkoutRow? = null) {
         viewModelScope.launch {
             runCatching { repository.saveManualWorkout(row, replacing) }
+            // Fork: an edited run keeps its shoe, with the new start and distance (e.g. a treadmill
+            // distance typed in afterwards).
+            replacing?.let { com.noop.intervals.ShoeStore.onRunEdited(appContext, it.startTs, row.startTs, row.distanceM) }
+            replacing?.let { com.noop.intervals.RunMethodStore.remove(appContext, it.startTs) } // Fork: note no longer true
             // #598: rescore the just-added workout from the strap's HR for its window NOW, so its average /
             // peak HR, strain and calories appear immediately instead of waiting for the next analyze tick.
             // No-ops when there's no strap HR for the window; never overrides a value the user typed.
@@ -2251,6 +2532,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteWorkout(row: WorkoutRow) {
         viewModelScope.launch {
             runCatching { repository.deleteWorkout(row) }
+            com.noop.intervals.ShoeStore.unassign(appContext, row.startTs)
             loadWorkouts()
             // #1195 follow-up: a workout removed in NOOP is removed from Health Connect too, so a session
             // we wrote (manual or live) doesn't linger there after the user deletes it here. Opt-in, keyed
@@ -3054,9 +3336,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun dispatchDoubleTap(state: LiveState) {
         val ev = state.lastEvent
-        if (ev == lastDispatchedEvent) return       // not a fresh event since we last looked
+        // Fork (Rick): fresh = a new event sequence, not just a new string, so a second double-tap counts.
+        if (ev == lastDispatchedEvent && state.lastEventSeq == lastDispatchedSeq) return
         lastDispatchedEvent = ev
+        lastDispatchedSeq = state.lastEventSeq
         if (ev == null || !ev.startsWith("DOUBLE_TAP")) return
+        // Fork (Rick): during an indoor track run a double-tap counts a lap (strap buzz + spoken lap),
+        // instead of the Automations action. Taps within 10 s of the last lap are ignored.
+        @Suppress("UNNECESSARY_SAFE_CALL")
+        val forkWorkout = _activeWorkout?.value
+        if (com.noop.intervals.IndoorLapSession.state.value.active && forkWorkout != null && forkWorkout.pausedAtMs == null) {
+            if (com.noop.intervals.IndoorLapSession.lap(appContext)) ble.buzz(1)
+            return
+        }
         val action = _doubleTapAction.value
         if (action == DoubleTapAction.NONE) return
         ble.externalLog("Double-tap -> ${action.label}")

@@ -1712,7 +1712,11 @@ internal fun WorkoutDetailContent(vm: AppViewModel, row: WorkoutRow, showHeader:
                 }
                 Text(
                     if (zonesFromImport) "WHOOP's imported per-zone split for this session."
-                    else "Time in each %HRmax zone, derived from the strap's heart rate over this window (approximate).",
+                    else "Time in each zone, derived from the strap's heart rate over this window (approximate). " + // Fork: names the zone model
+                        runnerZoneSentence(
+                            com.noop.intervals.RunnerHrStore.reserveZones(LocalContext.current),
+                            ProfileStore.from(LocalContext.current).hasCustomHrZones,
+                        ),
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )
@@ -1722,6 +1726,9 @@ internal fun WorkoutDetailContent(vm: AppViewModel, row: WorkoutRow, showHeader:
         heartRateRecovery?.let {
             DetailSection(pageCards) { HeartRateRecoveryCard(it) }
         }
+
+        // Fork (NOOP Runner): splits, shoes, elevation, laps, fixes, method note, HR range and Strava, in one card.
+        DetailSection(pageCards) { RunnerWorkoutSections(vm, row) }
     }
 }
 

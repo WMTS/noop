@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Debug builds of Noop Ridge (com.noop.app.ridge.debug) install beside the release and beside every v10 NOOP
-  build, so the launcher name says which one this is. The build-type source set wins over main and the flavors,
-  so the demo debug build sets its own name in src/demoDebug.
+  Rick fork: the debug build is NOOP Runner (com.noop.whoop.rick), built on Noop Ridge.
+  The build-type source set wins over main and the flavors.
 -->
 <resources>
-    <string name="app_name">Noop Ridge Debug</string>
+    <string name="app_name">NOOP Runner</string>
     <!-- Ridge R1a: the debug-only metric inspector's launcher label. -->
     <string name="metric_inspector_label">Ridge metrics</string>
 </resources>

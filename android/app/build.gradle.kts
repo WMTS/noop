@@ -26,10 +26,10 @@ android {
         // Noop Ridge installs as its own app (owner, 2026-11-13), so it runs beside v10 NOOP (com.noop.whoop…) on one
         // phone for comparison, and a Ridge APK never collides with a v10 build signed by another key. The Kotlin
         // namespace (com.noop) is unchanged; only the installed package differs.
-        applicationId = "com.noop.app.ridge"
+        applicationId = "com.noop.whoop" // Rick fork: NOOP Runner keeps its installed id (com.noop.whoop.rick with the debug suffix)
         minSdk = 26
         targetSdk = 34
-        versionCode = 532
+        versionCode = 560 // Rick fork: must stay above the installed NOOP Runner (558) or Android refuses the update
         versionName = "12.2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -67,8 +67,10 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            // Rick fork: own app id so it never collides with upstream's debug/staging builds.
+            applicationIdSuffix = ".rick"
+            // Rick fork: "-runner.N", N from fork-version.txt at the repo root (bump it with each change).
+            versionNameSuffix = "-runner." + (runCatching { rootProject.file("../fork-version.txt").readText().trim() }.getOrNull() ?: "0")
         }
         release {
             // Shipped UNMINIFIED for reliability. R8 minification crashes this app at runtime: full-mode
