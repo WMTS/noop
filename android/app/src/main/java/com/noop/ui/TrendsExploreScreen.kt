@@ -27,7 +27,10 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,9 +48,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.R
+import com.noop.metrics.MetricsV2
+import com.noop.metrics.V2Change
 import com.noop.data.DailyMetric
 import com.noop.data.MoodStore
 import com.noop.data.WhoopRepository
+import kotlinx.coroutines.withContext
 import com.noop.ingest.NutritionCsvImporter
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -73,27 +79,6 @@ import kotlin.math.roundToInt
 // holds ZERO points do we auto-widen to the smallest larger range that does. The hero
 // always reads the latest available point + "as of <day>".
 
-// MARK: - Window range (W / M / 3M / 6M / 1Y / ALL)
-
-private enum class ExploreRange(val days: Int?, val label: String, val windowName: String) {
-    Week(7, "W", "week"),
-    Month(30, "M", "month"),
-    Quarter(90, "3M", "quarter"),
-    Half(180, "6M", "6 months"),
-    Year(365, "1Y", "year"),
-    All(null, "ALL", "all time");
-
-    /** This range plus every larger range, ascending , the auto-widen search order. */
-    val widening: List<ExploreRange>
-        get() = entries.dropWhile { it != this }
-
-    /** True when this range can reach PAST the bounded dashboard cap (WhoopRepository.RECENT_DAYS_CAP),
-     *  so the built-in series must come from the UNCAPPED full history rather than the bounded `recentDays`
-     *  flow to avoid silently truncating a deep import (#797 Explore-'All' follow-up). Only the open-ended
-     *  'All' range ([days] == null) does; every fixed range is ≤ the cap, so it keeps using the cheap flow. */
-    val reachesDeep: Boolean get() = days == null || days > WhoopRepository.RECENT_DAYS_CAP
-}
-
 // MARK: - Metric descriptor (Android analogue of MetricCatalog's MetricDescriptor)
 
 /**
@@ -101,7 +86,7 @@ private enum class ExploreRange(val days: Int?, val label: String, val windowNam
  * from. [dailyPick] is non-null for built-in DailyMetric columns; otherwise the series
  * is loaded from the metricSeries table under [seriesKey].
  */
-private data class MetricSpec(
+internal data class MetricSpec(
     val key: String,
     val title: String,
     val unit: String,
@@ -122,6 +107,9 @@ private data class MetricSpec(
     /** Effort display scale (#268) , only meaningful for the "strain" column, where it converts the
      *  stored 0–100 value + unit onto WHOOP's 0–21 axis. Default 0–100 leaves every other column alone. */
     val effortScale: EffortScale = EffortScale.HUNDRED,
+    /** B2-X: the catalogue entry this metric is, when its series is not a plain daily column or a single stored series. */
+    val catalogKey: String? = null,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     /** True for the Effort column when the user picked WHOOP's 0–21 scale (the only value-converting case). */
     private val whoopEffort: Boolean get() = key == "strain" && effortScale == EffortScale.WHOOP
@@ -173,7 +161,7 @@ private val builtInMetrics: List<MetricSpec> = listOf(
     MetricSpec(
         key = "efficiency", title = uiString(R.string.l10n_trends_explore_screen_sleep_efficiency_b4b5c293), unit = "%", category = uiString(R.string.explore_category_rest),
         accent = Palette.accent, higherIsBetter = true, decimals = 0,
-        dailyPick = { it.efficiency },
+        dailyPick = { efficiencyPercent(it.efficiency) },
     ),
     MetricSpec(
         key = "spo2", title = uiString(R.string.l10n_trends_explore_screen_blood_oxygen_a8ad9ff5), unit = "%", category = uiString(R.string.explore_category_health),
@@ -211,20 +199,6 @@ private val knownSeriesMetrics: Map<String, MetricSpec> = mapOf(
         Palette.metricPurple, true, 0),
 )
 
-// MARK: - A loaded series point (day string + value), oldest first.
-
-private data class SeriesPoint(val day: String, val value: Double)
-
-/** Lightweight ordinal day index for slicing windows without date parsing. The series is
- *  already sorted ascending by day (YYYY-MM-DD), so the trailing N entries are the window;
- *  we slice by RELATIVE-TO-LATEST count, matching the macOS day-distance window closely
- *  enough for the per-day daily cache (one row per day). */
-private fun List<SeriesPoint>.windowFor(range: ExploreRange): List<SeriesPoint> {
-    val days = range.days ?: return this
-    if (isEmpty()) return emptyList()
-    return takeLast(days)
-}
-
 // MARK: - Summary stats over a window
 
 private data class Stat(val n: Int, val mean: Double, val min: Double, val max: Double)
@@ -238,7 +212,7 @@ private fun statOf(values: List<Double>): Stat {
 // MARK: - Screen
 
 @Composable
-fun TrendsExploreScreen(vm: AppViewModel) {
+fun TrendsExploreScreen(vm: AppViewModel, initialKey: String? = null, ridgeHeader: (@Composable () -> Unit)? = null) {
     // The Deep Timeline (#575) is presented INLINE from Explore , no NavHost route needed, so this stays
     // self-contained in the Explore entry-point file. System back / the in-screen reset returns here.
     var showDeepTimeline by remember { mutableStateOf(false) }
@@ -286,14 +260,34 @@ fun TrendsExploreScreen(vm: AppViewModel) {
     // The full picker: built-ins first, then any extra metricSeries keys not already covered.
     // Known import/check-in keys get their proper titles/units/categories (matching the macOS
     // MetricCatalog); anything else falls back to a prettified key under "Other".
-    val metrics = remember(extraKeys) {
-        val builtInKeys = builtInMetrics.map { it.key }.toSet()
+    val imperial = UnitPrefs.system(LocalContext.current) == UnitSystem.IMPERIAL
+    val metrics = remember(extraKeys, imperial) {
+        // B2-X: the full catalogue, grouped by category in its order; the first eight keep their existing specs (titles,
+        // descriptions, accents). Any extra stored series the catalogue does not know is added after, under "Other".
+        val catalogued = MetricCatalog.entries.map { en ->
+            val catLabel = uiString(en.category.labelRes)
+            val existing = builtInMetrics.firstOrNull { it.key == en.key }
+            val daily = en.source is CatSource.Daily
+            if (existing != null) {
+                existing.copy(category = catLabel, icon = en.icon, catalogKey = if (daily) null else en.key)
+            } else {
+                val weightLb = en.source === CatSource.Weight && imperial
+                MetricSpec(
+                    key = en.key, title = uiString(en.titleRes),
+                    unit = if (weightLb) "lb" else if (en.source === CatSource.Weight) "kg" else en.unit,
+                    category = catLabel, accent = en.accent(), higherIsBetter = en.higherIsBetter, decimals = en.decimals,
+                    dailyPick = (en.source as? CatSource.Daily)?.pick,
+                    catalogKey = if (daily) null else en.key, icon = en.icon,
+                )
+            }
+        }
+        val known = MetricCatalog.entries.flatMap { it.aliases + it.key }.toSet()
         val extras = extraKeys
-            .filter { (k, _) -> k !in builtInKeys }
+            .filter { (k, _) -> k !in known }
             .distinctBy { (k, src) -> "$src:$k" }
             .map { (k, src) ->
-                val known = knownSeriesMetrics[k]
-                known?.copy(seriesKey = k, seriesSource = src) ?: MetricSpec(
+                val knownSpec = knownSeriesMetrics[k]
+                knownSpec?.copy(seriesKey = k, seriesSource = src) ?: MetricSpec(
                     key = k,
                     title = k.replace('_', ' ').replaceFirstChar { c -> c.uppercase() },
                     unit = "",
@@ -305,14 +299,16 @@ fun TrendsExploreScreen(vm: AppViewModel) {
                     seriesSource = src,
                 )
             }
-        builtInMetrics + extras
+        catalogued + extras
     }
 
     // Effort display scale (#268) , carried on the selected spec so the Effort column's value + unit
     // follow the toggle through every read-out (hero, footer stats, Y-axis). Display-only.
     val effortScale = UnitPrefs.effortScale(LocalContext.current)
 
-    var selectedKey by remember { mutableStateOf(builtInMetrics.first().key) }
+    // R7a-2 (A-03, A-02): a redirected vital or a deep link opens Explore on its metric; an unknown key falls back to
+    // the first metric below, as before.
+    var selectedKey by remember { mutableStateOf(initialKey?.takeIf { it.isNotBlank() }?.let { MetricCatalog.forKey(it)?.key ?: it } ?: builtInMetrics.first().key) }
     var range by remember { mutableStateOf(ExploreRange.Month) }
     val selected = (metrics.firstOrNull { it.key == selectedKey } ?: metrics.first())
         .copy(effortScale = effortScale)
@@ -327,9 +323,14 @@ fun TrendsExploreScreen(vm: AppViewModel) {
     val builtInDays = if (range.reachesDeep) (fullHistory ?: recentDays) else recentDays
     var seriesKeyLoaded by remember { mutableStateOf<String?>(null) }
     var loadedSeries by remember { mutableStateOf<List<SeriesPoint>>(emptyList()) }
-    LaunchedEffect(selected.key, builtInDays) {
+    LaunchedEffect(selected.key, builtInDays, imperial) {
         val pick = selected.dailyPick
-        if (pick != null) {
+        val catalogEntry = selected.catalogKey?.let { MetricCatalog.forKey(it) }
+        if (catalogEntry != null) {
+            // B2-X: registry, stored-series and imported-weight metrics read through the catalogue.
+            loadedSeries = catalogEntry.loadSeries(vm, builtInDays, { registryInputsFor(vm) }, imperial)
+            seriesKeyLoaded = selected.key
+        } else if (pick != null) {
             loadedSeries = builtInDays.mapNotNull { d ->
                 pick(d)?.takeIf { it.isFinite() }?.let { SeriesPoint(d.day, it) }
             }
@@ -364,12 +365,35 @@ fun TrendsExploreScreen(vm: AppViewModel) {
         }
     }
 
+    // BS-x2-3 item 16: which metrics have nothing in the last 90 days, for the picker's "No data" tag. Computed in the
+    // background after the screen is up, so opening the sheet is never delayed; a tag appears once the answer is in.
+    var noDataKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(metrics, builtInDays, imperial) {
+        noDataKeys = withContext(kotlinx.coroutines.Dispatchers.Default) {
+            var cached: com.noop.metrics.V10MetricInputs? = null
+            suspend fun inputs() = cached ?: registryInputsFor(vm).also { cached = it }
+            val cutoff = "0000-00-00"   // any reading counts (Fix 5)
+            val byKey = metrics.associateBy { it.key }
+            metricsWithoutRecentData(metrics.map { it.key }, LocalDate.now()) { key ->
+                val spec = byKey.getValue(key)
+                val entry = spec.catalogKey?.let { MetricCatalog.forKey(it) }
+                val pick = spec.dailyPick
+                when {
+                    entry != null -> entry.loadSeries(vm, builtInDays, { inputs() }, imperial)
+                    pick != null -> builtInDays.mapNotNull { d -> pick(d)?.takeIf { it.isFinite() }?.let { SeriesPoint(d.day, it) } }
+                    spec.seriesKey != null -> {
+                        val ids = spec.seriesSource?.let { listOf(it) } ?: WhoopRepository.importedSourceIdsFor(deviceId)
+                        ids.flatMap { id -> vm.repo.metricSeries(id, spec.seriesKey, cutoff, "9999-99-99") }.map { SeriesPoint(it.day, it.value) }
+                    }
+                    else -> emptyList()
+                }
+            }
+        }
+    }
+
     // Resolve the active window with the macOS sparse-widen rule.
     val series = if (seriesKeyLoaded == selected.key) loadedSeries else emptyList()
-    val effectiveRange = remember(series, range) {
-        if (series.isEmpty()) range
-        else range.widening.firstOrNull { series.windowFor(it).isNotEmpty() } ?: ExploreRange.All
-    }
+    val effectiveRange = remember(series, range) { exploreEffectiveRange(series, range) }
     val windowed = remember(series, effectiveRange) { series.windowFor(effectiveRange) }
     val fellBack = effectiveRange != range
 
@@ -377,7 +401,45 @@ fun TrendsExploreScreen(vm: AppViewModel) {
     // are accessibility-walked on scroll. Each top-level child is one `item { }` in the same order; the
     // conditional empty-state note uses `if (cond) { item {} }` so it adds no row when hidden. No standalone
     // Spacers here , the LazyColumn's `spacedBy(20.dp)` reproduces the eager column's row spacing exactly.
-    LazyScreenScaffold(title = stringResource(R.string.nav_explore), subtitle = stringResource(R.string.explore_subtitle)) {
+    // R7b-1 (G-02): under the Ridge shell this screen is one mode of the Insights page: the shared header, Ridge
+    // glass cards, the page backdrop.
+    val ridgeUi = if (ridgeHeader != null) {
+        rememberRidgeExploreUi(selected, series, windowed, effectiveRange, recentDays, metrics.map { PickerEntry(it.key, it.title, it.category, it.accent, it.icon, it.key in noDataKeys) })
+    } else null
+    CompositionLocalProvider(LocalGlassCards provides (ridgeHeader != null)) {
+    LazyScreenScaffold(
+        topBackground = if (ridgeHeader != null) screenBackdropSlot(NoopPrefs.showDayCycleBackground(LocalContext.current), false) else null,
+title = if (ridgeHeader != null) null else stringResource(R.string.nav_explore), subtitle = if (ridgeHeader != null) null else stringResource(R.string.explore_subtitle)) {
+        ridgeHeader?.let { h -> item { h() } }
+        if (ridgeUi != null) {
+            // B2 Hub2a: the board's Explore (Insights.dc.html): Deep Timeline, the metric sheet, one range row, the chart
+            // card, the Δ card, the band line, "What it means", then the Summary block.
+            item { RidgeDeepEntry(stringResource(R.string.deep_timeline_title)) { showDeepTimeline = true } }
+            if (series.isEmpty()) {
+                item { DataPendingNote(title = stringResource(R.string.explore_import_title), body = stringResource(R.string.explore_import_body)) }
+            }
+            item { RidgeMetricPicker(ridgeUi.entries, ridgeUi.selected) { selectedKey = it } }
+            item {
+                Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    com.noop.ui.ridge.RidgeSegmentedPills(
+                        items = ExploreRange.entries.toList(), selected = range, onSelect = { range = it },
+                        label = { it.label }, fill = false,
+                    )
+                }
+            }
+            if (fellBack) {
+                item { Text(rangeCaption(series, windowed, range, effectiveRange, true), style = TRN_LEGEND, color = Ridge.stateLow) }
+            }
+            item { RidgeExploreChartCard(ridgeUi.chart) }
+            item { RidgeExploreDeltaCard(effectiveRange.windowName, ridgeUi.deltaText, ridgeUi.deltaGood) }
+            ridgeUi.bandText?.let { t -> item { Text(t, style = TRN_LEGEND, color = Ridge.inkSubtle, modifier = Modifier.padding(horizontal = 4.dp)) } }
+            ridgeUi.aboutRes?.let { r -> item { RidgeAboutCard(stringResource(R.string.explore_ridge_what), stringResource(r)) } }
+            if (selected.key == "spo2") {
+                item { Text(stringResource(R.string.explore_ridge_spo2_note), style = TRN_LEGEND, color = Ridge.inkSubtle, modifier = Modifier.padding(horizontal = 4.dp)) }
+            }
+            item { RidgeExploreSummary(ridgeUi.summary) }
+            return@LazyScreenScaffold
+        }
 
         // The headline tap-through (#575): a full-day, full-resolution, zoomable timeline. Sits above the
         // per-metric catalog because it's a different kind of view , every second of one day, not one
@@ -409,8 +471,12 @@ fun TrendsExploreScreen(vm: AppViewModel) {
         item {
         Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
-                Overline(selected.category)
-                Text(selected.title, style = NoopType.title2, color = Palette.textPrimary)
+                // G-02: one metric picker. Under the Ridge header the dropdown already names the metric, so the
+                // repeated category and title are dropped here.
+                if (ridgeHeader == null) {
+                    Overline(selected.category)
+                    Text(selected.title, style = NoopType.title2, color = Palette.textPrimary)
+                }
                 // The plain-English one-liner for the three headline scores (Charge/Effort/Rest);
                 // null for every other metric, so only the scores show a subtitle here.
                 selected.description?.let { blurb ->
@@ -459,6 +525,7 @@ fun TrendsExploreScreen(vm: AppViewModel) {
             effectiveRange = effectiveRange,
         )
         }
+    }
     }
 }
 
@@ -882,4 +949,103 @@ private fun rangeCaption(
     val unit = if (n == 1) "reading" else "readings"
     return if (fellBack) "$n $unit · sparse , widened to ${effectiveRange.windowName}"
     else "$n $unit · ${range.windowName}"
+}
+
+
+// MARK: - Ridge Explore (B2 Hub2a)
+
+/** Everything the Ridge Explore cards read, built once per selection. */
+private class RidgeExploreUi(
+    val entries: List<PickerEntry>,
+    val selected: PickerEntry,
+    val chart: ExploreChartModel,
+    val deltaText: String,
+    val deltaGood: Boolean?,
+    val bandText: String?,
+    val aboutRes: Int?,
+    val summary: ExploreSummaryModel,
+)
+
+@Composable
+private fun rememberRidgeExploreUi(
+    metric: MetricSpec,
+    series: List<SeriesPoint>,
+    windowed: List<SeriesPoint>,
+    effectiveRange: ExploreRange,
+    days: List<DailyMetric>,
+    entries: List<PickerEntry>,
+): RidgeExploreUi {
+    // The normal band comes from the one registry the Trends and Today cards read, for the metrics it covers.
+    val normal = remember(days, metric.key) {
+        val id = when (metric.key) {
+            "hrv" -> com.noop.metrics.MetricId.HRV
+            "rhr" -> com.noop.metrics.MetricId.RESTING_HR
+            "resp" -> com.noop.metrics.MetricId.RESP_RATE
+            "spo2" -> com.noop.metrics.MetricId.SPO2
+            else -> null
+        }
+        id?.let {
+            runCatching {
+                com.noop.metrics.V10MetricRegistry(com.noop.metrics.V10MetricInputs(days = days, today = logicalDayNow()))
+                    .normalRange(it, com.noop.metrics.DayKey(logicalDayNow()))
+            }.getOrNull()
+        }?.let { it.low..it.high }
+    }
+    // Fix 5: Active calories is a calendar bar chart: the days without a workout stay as empty slots up to today.
+    val calendarBars = metric.catalogKey?.let { MetricCatalog.forKey(it) }?.style == CatStyle.BAR_DAILY
+    val chartPoints = if (calendarBars) fillEmptyDays(windowed, LocalDate.now()) else windowed
+    val values = windowed.map { it.value }
+    val s = statOf(values)
+    val latest = series.lastOrNull()
+    val prev = previousWindow(series, windowed)
+    val prevStat = statOf(prev.map { it.value })
+    val hasDelta = s.n > 0 && prevStat.n > 0
+    val delta = if (hasDelta) s.mean - prevStat.mean else Double.NaN
+    val good: Boolean? = metric.higherIsBetter?.let { better -> if (!hasDelta || delta == 0.0) null else (delta > 0) == better }
+    val pct = if (hasDelta && prevStat.mean != 0.0) ((s.mean - prevStat.mean) / abs(prevStat.mean)) * 100.0 else null
+    val dash = ","
+    val deltaText = if (hasDelta) signed(metric, delta) else dash
+    val latestText = latest?.let { metric.format(it.value) } ?: dash
+    val fmt = { v: Double -> metric.format(v) }
+    val none = if (s.n > 0) null else dash
+    return RidgeExploreUi(
+        entries = entries,
+        selected = entries.firstOrNull { it.key == metric.key } ?: PickerEntry(metric.key, metric.title, metric.category, metric.accent, metric.icon),
+        chart = ExploreChartModel(
+            name = metric.title,
+            description = metric.description,
+            accent = metric.accent,
+            latest = latestText,
+            values = chartPoints.map { it.value },
+            dates = chartPoints.map { prettyExploreDate(it.day) },
+            format = fmt,
+            normal = normal,
+            stats = listOf(
+                stringResource(R.string.explore_latest) to latestText,
+                stringResource(R.string.explore_average) to (none ?: fmt(s.mean)),
+                stringResource(R.string.explore_min) to (none ?: fmt(s.min)),
+                stringResource(R.string.explore_max) to (none ?: fmt(s.max)),
+            ),
+            a11y = "${metric.title} over the ${effectiveRange.windowName}, latest $latestText",
+            bars = metric.catalogKey?.let { MetricCatalog.forKey(it) }?.style.let { it == CatStyle.BAR || it == CatStyle.BAR_DAILY },
+        ),
+        deltaText = deltaText,
+        deltaGood = good,
+        bandText = normal?.let { stringResource(R.string.explore_ridge_band, fmt(it.start), fmt(it.endInclusive)) },
+        aboutRes = exploreAboutRes(metric.key),
+        summary = ExploreSummaryModel(
+            points = stringResource(R.string.explore_n_pts, s.n),
+            average = none ?: fmt(s.mean),
+            averageCaption = pluralStringResource(R.plurals.explore_n_days, s.n, s.n),
+            min = none ?: fmt(s.min),
+            max = none ?: fmt(s.max),
+            delta = deltaText,
+            deltaPill = pct?.let { "${if (it >= 0) "▲ +" else "▼ −"}${String.format(Locale.US, "%.1f", abs(it))}%" },
+            deltaGood = good,
+            deltaCaption = if (hasDelta) stringResource(R.string.explore_vs_prev_window, effectiveRange.windowName) else stringResource(R.string.explore_no_prior_window, effectiveRange.windowName),
+            latest = latestText,
+            latestCaption = latest?.day,
+            accent = metric.accent,
+        ),
+    )
 }

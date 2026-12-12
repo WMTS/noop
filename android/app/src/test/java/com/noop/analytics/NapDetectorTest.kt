@@ -171,7 +171,7 @@ class NapDetectorTest {
     }
 
     @Test fun eval_quietButTooShortIsNone() {
-        // ~10 min still (< 20 min min nap), densely sampled at 15 s so it still clears the 20-sample gate.
+        // ~10 min still (< 15 min min nap), densely sampled at 15 s so it still clears the 20-sample gate.
         val dense = (0..40).map { grav(it * 15L, if (it % 2 == 0) 0.0 else 0.01) } // ~10 min, 41 rows
         val d = NapDetector.evaluate(dense, emptyList(), restingHr = 55, config = on)
         assertEquals(NapVerdict.NONE, d.verdict)
@@ -203,7 +203,7 @@ class NapDetectorTest {
         val c = NapDetector.evaluate(g, hr, restingHr = 55, config = on).candidate!!
         assertEquals(0L, c.start)
         assertTrue(c.end >= 29 * 60L)
-        assertTrue(c.durationS >= 20 * 60L)
+        assertTrue(c.durationS >= 15 * 60L)
     }
 
     @Test fun eval_settledExactlyAtMarginIsNap() {
@@ -256,14 +256,21 @@ class NapDetectorTest {
     }
 
     @Test fun eval_atMinLengthIsNap() {
-        val g = stillWindow(0, 20 * 60) // exactly 20 min
+        // SQ5-d: exactly 15 min, quiet and HR-settled, is a nap.
+        val g = stillWindow(0, 15 * 60)
+        val hr = hrWindow(0, 15 * 60, bpm = 56)
+        assertEquals(NapVerdict.NAP, NapDetector.evaluate(g, hr, restingHr = 55, config = on).verdict)
+    }
+
+    @Test fun eval_twentyMinutesIsStillANap() {
+        val g = stillWindow(0, 20 * 60)
         val hr = hrWindow(0, 20 * 60, bpm = 56)
         assertEquals(NapVerdict.NAP, NapDetector.evaluate(g, hr, restingHr = 55, config = on).verdict)
     }
 
     @Test fun eval_justUnderMinIsNone() {
-        // ~19 min still → below the 20-min minimum.
-        val dense = (0..76).map { grav(it * 15L, if (it % 2 == 0) 0.0 else 0.01) } // ~19 min, 77 rows
+        // SQ5-d: 14 min still → below the 15-min minimum.
+        val dense = (0..56).map { grav(it * 15L, if (it % 2 == 0) 0.0 else 0.01) } // 14 min, 57 rows
         val d = NapDetector.evaluate(dense, emptyList(), restingHr = null, config = on)
         assertEquals(NapVerdict.NONE, d.verdict)
     }

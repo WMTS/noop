@@ -101,6 +101,13 @@ object VitalityEngine {
         return out
     }
 
+    /**
+     * One factor's share of the body-age shift, in years (negative is younger): its log-hazard through the same
+     * overlap shrink and years-per-hazard conversion [compute] applies to the sum, so a result's contributions add up
+     * to its unclamped `bodyAge - chronoAge` (B2-3-5).
+     */
+    fun yearsOf(lnHazard: Double): Double = lnHazard * overlapShrink / lnHazardPerYear
+
     /** Full Vitality + Body Age. Returns null until at least [minFactors] inputs are present. */
     fun compute(inputs: Inputs): Result? {
         if (inputs.chronoAge <= 0) return null

@@ -9,6 +9,9 @@ import com.noop.data.WhoopRepository
 internal object DayCycleIntelligenceIntegration {
     const val ONSET_KEY = "day_cycle_onset_ts"
 
+    /** RS-4c: metricSeries key for the resting part of a day's Calories (kcal), read by the Trends split. */
+    const val KCAL_RESTING_KEY = "kcal_resting"
+
     internal data class PersistedBoundary(
         val boundary: PhysiologicalSteps.CycleBoundary,
         val wakeDay: String,
@@ -31,13 +34,26 @@ internal object DayCycleIntelligenceIntegration {
         currentBoundaryWakeDays: Set<String>,
         tzOffsetSeconds: Long,
         habitualMidsleepSec: Long?,
+    ): List<PersistedBoundary> = persistedBoundaries(
+        candidates, sessionsByOwner, markerOnsetByOwnerAndDay, currentBoundaryWakeDays,
+        LocalClock.fixed(tzOffsetSeconds), habitualMidsleepSec,
+    )
+
+    /** RS-4a: each stored night is keyed to its wake day, and classified, in the zone the user was in that day. */
+    fun persistedBoundaries(
+        candidates: List<Pair<String, Int>>,
+        sessionsByOwner: Map<String, List<SleepSession>>,
+        markerOnsetByOwnerAndDay: Map<String, Map<String, Long>>,
+        currentBoundaryWakeDays: Set<String>,
+        clock: LocalClock,
+        habitualMidsleepSec: Long?,
     ): List<PersistedBoundary> {
         val claimedDays = currentBoundaryWakeDays.toMutableSet()
         val recovered = ArrayList<PersistedBoundary>()
         for ((owner, _) in candidates.sortedWith(compareBy<Pair<String, Int>> { it.second }.thenBy { it.first })) {
             val sessionsByWakeDay = sessionsByOwner[owner].orEmpty()
                 .filter { it.endTs > it.effectiveStartTs }
-                .groupBy { AnalyticsEngine.dayString(it.endTs, tzOffsetSeconds) }
+                .groupBy { clock.dayOf(it.endTs) }
             for ((wakeDay, sessions) in sessionsByWakeDay.toSortedMap()) {
                 if (wakeDay in claimedDays) continue
                 val markerOnset = markerOnsetByOwnerAndDay[owner]?.get(wakeDay) ?: continue
@@ -47,7 +63,7 @@ internal object DayCycleIntelligenceIntegration {
                     )
                 }
                 val winner = PhysiologicalSteps.classifyForCycle(
-                    blocks, tzOffsetSeconds, habitualMidsleepSec,
+                    blocks, clock.offsetAt(sessions.minOf { it.startTs }), habitualMidsleepSec,
                 ).firstOrNull {
                     it.kind == PhysiologicalSteps.SleepKind.MAIN_SLEEP && it.effectiveOnset == markerOnset
                 } ?: continue
@@ -106,7 +122,7 @@ internal object DayCycleIntelligenceIntegration {
         resolvedOwners: Map<String, String>,
         candidatePriorities: List<Pair<String, Int>>,
         repo: WhoopRepository,
-        tzOffsetSeconds: Long,
+        clock: LocalClock,
         habitualMidsleepSec: Long?,
         windowStart: Long,
         nowSeconds: Long,
@@ -120,11 +136,17 @@ internal object DayCycleIntelligenceIntegration {
         val witnesses = scoredNights.associate { result ->
             result.daily.day to dayWitness(resolvedOwners[result.daily.day].orEmpty(), result)
         }
-        return PhysiologicalStepCycleEngine.compute(
+        val result = PhysiologicalStepCycleEngine.compute(
             scoredNights, editedRows, resolvedOwners, candidatePriorities, witnesses, repo,
-            tzOffsetSeconds, habitualMidsleepSec, windowStart, nowSeconds, stepTicksPerStep, traceSink, mode,
+            clock, habitualMidsleepSec, windowStart, nowSeconds, stepTicksPerStep, traceSink, mode,
             profile, maxHROverride, effortMethod,
         )
+        // RS-4c: the phone's Active Energy for the scored days, so a walking day counts in Calories.
+        val days = scoredNights.map { it.daily.day }
+        val phoneActive = if (days.isEmpty()) emptyMap() else repo
+            .appleDaily(WhoopRepository.HEALTH_CONNECT_SOURCE, days.min(), days.max())
+            .mapNotNull { r -> r.activeKcal?.takeIf { it > 0.0 }?.let { r.day to it } }.toMap()
+        return result.copy(phoneActiveKcalByDay = phoneActive)
     }
 
     fun apply(
@@ -132,15 +154,24 @@ internal object DayCycleIntelligenceIntegration {
         result: PhysiologicalStepCycleEngine.Result,
         computedId: String,
         metricRows: MutableList<MetricSeriesRow>,
+        dayRestingKcal: Double? = null,
     ): DailyMetric {
         val established = result.firstCycleWakeDay?.let { daily.day >= it } == true
+        // RS-4c: Calories = resting + the larger of heart-rate activity and the phone's Active Energy; the resting part
+        // is stored beside it (KCAL_RESTING_KEY) for the Trends base/active split.
+        val hrTotal = if (established) result.cycleCaloriesByWakeDay[daily.day] else daily.activeKcalEst
+        val resting = if (established) result.cycleRestingKcalByWakeDay[daily.day] else dayRestingKcal
+        val calories = if (hrTotal != null && resting != null) {
+            metricRows += MetricSeriesRow(computedId, daily.day, KCAL_RESTING_KEY, resting)
+            Calories.dayTotal(Calories.DayEnergyEstimate(resting, hrTotal - resting, 0.0), result.phoneActiveKcalByDay[daily.day])
+        } else hrTotal
         result.boundaryOnsetByWakeDay[daily.day]?.let { onset ->
             metricRows += MetricSeriesRow(computedId, daily.day, ONSET_KEY, onset.toDouble())
         }
         return daily.copy(
             steps = integratedStepValue(daily.steps, established, result.cycleStepsByWakeDay[daily.day]),
             strain = if (established) result.cycleStrainByWakeDay[daily.day] else daily.strain,
-            activeKcalEst = if (established) result.cycleCaloriesByWakeDay[daily.day] else daily.activeKcalEst,
+            activeKcalEst = calories,
             exerciseCount = if (established) result.cycleWorkoutCountByWakeDay[daily.day] else daily.exerciseCount,
         )
     }

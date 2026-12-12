@@ -43,9 +43,10 @@ class SleepStagerDaytimeGuardTest {
         (0 until durationS).map { HrSample(deviceId = dev, ts = start + it, bpm = bpm) }
 
     @Test
-    fun daytimeShortLowHRWindowRejected() {
-        // 3 h active context (HR 72) lifts the day HR baseline so the HR test would PASS;
-        // the 70-min daytime still window is then rejected purely by the < 90 min gate.
+    fun daytimeShortWindowWithoutADeepDipRejected() {
+        // 3 h active context (HR 72) sets the day HR baseline. A 70-min still window at 66 bpm (0.92 x the
+        // baseline) would pass the 90-min rule's 0.95 bar, but a nap under 90 min needs the deeper 0.85 dip
+        // (RS-4b), so it is rejected.
         val dayStart = startAtHour(10)
         val dayDur = 3 * 60 * 60
         val dayGrav = activeGravity(dayStart, dayDur)
@@ -54,10 +55,71 @@ class SleepStagerDaytimeGuardTest {
         val napStart = dayStart + dayDur // 13:00, center 13:35 → daytime band
         val napDur = 70 * 60 // 70 min < 90 min daytime minimum
         val napGrav = stillGravity(napStart, napDur)
-        val napHR = hrStream(napStart, napDur, 50)
+        val napHR = hrStream(napStart, napDur, 66)
 
         val sessions = SleepStager.detectSleep(hr = dayHR + napHR, gravity = dayGrav + napGrav)
-        assertTrue("a 70-min daytime still window must be rejected by the guard", sessions.isEmpty())
+        assertTrue("a 70-min daytime window without a deep dip must be rejected", sessions.isEmpty())
+    }
+
+    @Test
+    fun daytimeShortNapWithADeepDipRegisters() {
+        // RS-4b: the same 70-min window at 50 bpm (0.69 x the baseline) is a real nap, kept although under 90 min.
+        val dayStart = startAtHour(10)
+        val dayDur = 3 * 60 * 60
+        val napStart = dayStart + dayDur
+        val napDur = 70 * 60
+        val sessions = SleepStager.detectSleep(
+            hr = hrStream(dayStart, dayDur, 72) + hrStream(napStart, napDur, 50),
+            gravity = activeGravity(dayStart, dayDur) + stillGravity(napStart, napDur),
+        )
+        assertTrue("a 70-min daytime nap with a deep dip must register", sessions.size == 1)
+    }
+
+    @Test
+    fun daytimeNapUnderTheHourFloorNeedsTheDeepDip() {
+        // RS-4b: a 45-min daytime window is under the 60-min floor; it registers on a deep dip only.
+        val dayStart = startAtHour(10)
+        val dayDur = 3 * 60 * 60
+        val napStart = dayStart + dayDur
+        val napDur = 45 * 60
+        fun detect(napBpm: Int) = SleepStager.detectSleep(
+            hr = hrStream(dayStart, dayDur, 72) + hrStream(napStart, napDur, napBpm),
+            gravity = activeGravity(dayStart, dayDur) + stillGravity(napStart, napDur),
+        )
+        assertEquals("a 45-min nap with a deep dip registers", 1, detect(50).size)
+        assertTrue("a 45-min still window at near-waking HR does not", detect(66).isEmpty())
+    }
+
+    @Test
+    fun briefDaytimeStillSpellBecomesANapCandidate_onlyInTheBandAndOutsideSleep() {
+        // RS-4e: a 13-min still run absorbed by the 15-min merge is offered as a nap candidate; an 8-min one, one
+        // outside 09:00-20:00, and one overlapping a surviving sleep run are not.
+        fun p(stage: String, h: Int, m: Int, min: Int): SleepStager.Period {
+            val s = startAtHour(h) + m * 60L
+            return SleepStager.Period(stage, s, s + min * 60L)
+        }
+        val unmerged = listOf(p("sleep", 16, 36, 13), p("sleep", 16, 16, 8), p("sleep", 7, 0, 13), p("sleep", 2, 0, 13))
+        val merged = listOf(p("sleep", 1, 0, 300), p("active", 6, 0, 600))
+        val c = SleepStager.shortNapCandidates(unmerged, merged, 0L)
+        assertEquals(listOf(startAtHour(16) + 36 * 60L), c.map { it.start })
+    }
+
+    @Test
+    fun daytimeGuardNamesWhatFailed() {
+        fun p(min: Int) = SleepStager.Period("sleep", 0L, min * 60L)
+        assertEquals("short", SleepStager.daytimeGuardFailure(p(9), 40, 80.0))
+        // RS-4e: anchored to the night's resting HR (59): a 10-min nap at 65 passes, at 66 it does not.
+        assertEquals(null, SleepStager.daytimeGuardFailure(p(10), 65, 80.0, nightRestingHR = 59))
+        assertEquals("shortShallowDip", SleepStager.daytimeGuardFailure(p(10), 66, 80.0, nightRestingHR = 59))
+        // With no night to anchor to, a nap under 30 min needs 0.80 x the day's median.
+        assertEquals(null, SleepStager.daytimeGuardFailure(p(15), 64, 80.0))
+        assertEquals("shortShallowDip", SleepStager.daytimeGuardFailure(p(15), 65, 80.0))
+        assertEquals(null, SleepStager.daytimeGuardFailure(p(41), 60, 80.0))
+        assertEquals("noHr", SleepStager.daytimeGuardFailure(p(70), null, 80.0))
+        assertEquals("shortShallowDip", SleepStager.daytimeGuardFailure(p(70), 70, 80.0))
+        assertEquals(null, SleepStager.daytimeGuardFailure(p(70), 68, 80.0))
+        assertEquals("noDip", SleepStager.daytimeGuardFailure(p(100), 77, 80.0))
+        assertEquals(null, SleepStager.daytimeGuardFailure(p(100), 76, 80.0))
     }
 
     @Test

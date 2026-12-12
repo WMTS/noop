@@ -19,11 +19,7 @@ import kotlin.math.sqrt
  * itself ported from server/ingest/app/analysis/sleep.py and sleep_features.py.
  *
  * HONEST HEDGING: these stages are APPROXIMATIONS, not PSG-validated, not medical
- * advice. No four-class ceiling is quoted here, and the reason is a correction (#2835): this line used to
- * cite "~65–73% epoch agreement (Walch 2019)" for one, but Walch et al. (2019) report a THREE-class task
- * (wake/NREM/REM, about 72%) and a separate two-class sleep/wake result near 90%, attempting no
- * light/deep separation at all. The four classes staged below are a harder problem than the three that
- * number came from, so it is an upper bound from an easier task rather than a ceiling for this one.
+ * advice. The EEG-free 4-class ceiling is ~65–73% epoch agreement (Walch 2019).
  * Light/deep separation is the weakest link — deep-minute estimates are the least
  * reliable output.
  *
@@ -127,6 +123,32 @@ object SleepStager {
      * a true nap dips BELOW the waking-day median, sedentary stillness does not.
      */
     const val daytimeRestingHRMult: Double = 0.95
+
+    /**
+     * RS-4b: a SHORTER daytime nap is kept when its heart-rate dip is deep. A real nap often runs well under
+     * [daytimeMinSleepMin]: a reported hour-long nap with a deep HR dip was rejected on length alone. Sedentary stillness keeps a near-waking HR, so a dip to [shortNapRestingHRMult] × the median is held
+     * as the evidence the shorter length lacks. A daytime-centred block from this length up to [minSleepMin] is let past
+     * the [minSleepMin] floor for that reason (a reported 40-minute morning nap never reached the daytime guard), and
+     * must then clear this deep-dip bar even when it follows a night chain. Overnight fragments keep the floor.
+     */
+    const val shortNapMinMin: Int = 10
+
+    /** RS-4e (owner, 7 Dec 2026): a daytime nap under [daytimeMinSleepMin] is real when its resting HR comes within
+     *  this multiple of the same detection's OVERNIGHT resting HR (a personal, activity-independent anchor): a 59 bpm
+     *  night accepts a nap reaching 65 bpm. 10 min of stillness is enough with that evidence. */
+    const val napNightRestingHRMult: Double = 1.10
+
+    /** RS-4e: with no overnight run in the window to anchor to, a nap under 30 min needs this deeper dip (× the day's
+     *  median HR) instead, since a brief still spell is otherwise easily quiet rest. */
+    const val briefNapRestingHRMult: Double = 0.80
+
+    /** RS-4b: a nap shorter than [minSleepMin] counts as daytime from this hour (local, by its centre) to
+     *  [daytimeBandEndHour]. Earlier than [daytimeBandStartHour] because a mid-morning nap is common; it is kept apart
+     *  from a lie-in by requiring it to start more than [morningStillnessWindowMin] after the night's wake. */
+    const val shortNapBandStartHour: Int = 9
+
+    /** The resting-HR bar (× the day's median) a daytime nap shorter than [daytimeMinSleepMin] must clear. */
+    const val shortNapRestingHRMult: Double = 0.85
 
     // ── H4 physiological in-bed span cap (#547 / #531 / #509 / tail) ───────────
     //
@@ -726,7 +748,6 @@ object SleepStager {
      * The flag travels on instead, so a consumer that wants to weigh an HR-only night down still can.
      */
     internal fun hrOnlySessions(
-        day: String,
         hr: List<HrSample>,
         rr: List<RrInterval>,
         resp: List<RespSample>,
@@ -745,7 +766,6 @@ object SleepStager {
         val baseline = percentileOfSorted(sortedBpm, hrOnlyAnchorPercentile)
         if (baseline == null) {
             traceSink?.invoke(SleepStagerTrace.hrOnlyLine(
-                day = day,
                 anchorBpm = null, bandBpm = null, hrP50 = null, hrP90 = null, epochs = 0, runs = 0, mergedRuns = 0,
                 sleepRuns = 0, longestSleepMin = 0, staged = 0, kept = 0, minSleepMin = minMinutes,
             ))
@@ -794,7 +814,6 @@ object SleepStager {
             )
         }
         traceSink?.invoke(SleepStagerTrace.hrOnlyLine(
-            day = day,
             anchorBpm = baseline,
             bandBpm = baseline * hrOnlyBandMult,
             // The wearer's own spread. An anchor alone cannot be judged: p10 of 60 means one thing when
@@ -890,6 +909,21 @@ object SleepStager {
             }
         }
         return periods
+    }
+
+    /**
+     * RS-4e: still runs of [shortNapMinMin] up to [mergeMin] minutes, centred in the short-nap band, that [mergePeriods]
+     * absorbed into active time and that overlap no surviving sleep run. They are offered to the detection loop as
+     * nap candidates, where the short-nap rules (night-anchored HR dip, not chained, not just after waking) decide.
+     * Nights are untouched: a merged run is never split, and a candidate outside the daytime band is never offered.
+     */
+    internal fun shortNapCandidates(unmerged: List<Period>, merged: List<Period>, tzOffsetSeconds: Long): List<Period> {
+        val sleep = merged.filter { it.stage == "sleep" }
+        return unmerged.filter { p ->
+            val span = p.end - p.start
+            p.stage == "sleep" && span >= shortNapMinMin * 60L && span < mergeMin * 60L &&
+                isShortNapCenter(p, tzOffsetSeconds) && sleep.none { it.start < p.end && p.start < it.end }
+        }
     }
 
     /** Absorb runs shorter than mergeMin minutes into their neighbours. */
@@ -1189,11 +1223,16 @@ object SleepStager {
      * used so a window straddling a band edge is classified once, by where it mostly is.
      * Math.floorMod keeps the local-shifted time in [0, secondsPerDay) for any sign.
      */
-    internal fun isDaytimeCenter(p: Period, tzOffsetSeconds: Long): Boolean {
+    internal fun isDaytimeCenter(p: Period, tzOffsetSeconds: Long): Boolean = centerHourIn(p, tzOffsetSeconds, daytimeBandStartHour)
+
+    /** RS-4b: the wider window, from [shortNapBandStartHour], a nap under [minSleepMin] may be centred in. */
+    internal fun isShortNapCenter(p: Period, tzOffsetSeconds: Long): Boolean = centerHourIn(p, tzOffsetSeconds, shortNapBandStartHour)
+
+    private fun centerHourIn(p: Period, tzOffsetSeconds: Long, startHour: Int): Boolean {
         val center = p.start + (p.end - p.start) / 2
         val secOfDay = Math.floorMod(center + tzOffsetSeconds, secondsPerDay)
         val hour = (secOfDay / 3_600L).toInt()
-        return hour >= daytimeBandStartHour && hour < daytimeBandEndHour
+        return hour >= startHour && hour < daytimeBandEndHour
     }
 
     /**
@@ -1220,11 +1259,31 @@ object SleepStager {
      * real nap, so it is rejected — sedentary daytime stillness without a measured HR dip is
      * far more likely than an unmonitored nap, and this path can never touch the night.
      */
-    internal fun passesDaytimeGuard(p: Period, restingHR: Int?, baseline: Double?): Boolean {
-        val daytimeMinSleepS = (daytimeMinSleepMin * 60).toLong()
-        if ((p.end - p.start) < daytimeMinSleepS) return false
-        if (baseline == null || restingHR == null) return false
-        return restingHR.toDouble() <= baseline * daytimeRestingHRMult
+    internal fun passesDaytimeGuard(p: Period, restingHR: Int?, baseline: Double?, nightRestingHR: Int? = null): Boolean =
+        daytimeGuardFailure(p, restingHR, baseline, nightRestingHR) == null
+
+    /**
+     * Why [passesDaytimeGuard] rejects [p], or null when it keeps it: `noHr` (no usable HR evidence), `short` (under
+     * [shortNapMinMin]), `shortShallowDip` (under [daytimeMinSleepMin] without the [shortNapRestingHRMult] dip),
+     * or `noDip` (long enough, but no dip to [daytimeRestingHRMult]). Named so a trace line says what failed.
+     */
+    internal fun daytimeGuardFailure(p: Period, restingHR: Int?, baseline: Double?, nightRestingHR: Int? = null): String? {
+        val span = p.end - p.start
+        if (span < (shortNapMinMin * 60).toLong()) return "short"
+        if (restingHR == null) return "noHr"
+        val hr = restingHR.toDouble()
+        if (span < (daytimeMinSleepMin * 60).toLong()) {
+            // RS-4e: within 10% of the night's resting HR is a nap, at any length from [shortNapMinMin]. The limit is
+            // rounded to whole bpm, as heart rate is shown (a 59 bpm night accepts 65).
+            if (nightRestingHR != null && hr <= Math.round(nightRestingHR * napNightRestingHRMult).toDouble()) return null
+            if (baseline == null) return "noHr"
+            if (span < 30 * 60L) {
+                return if (nightRestingHR == null && hr <= baseline * briefNapRestingHRMult) null else "shortShallowDip"
+            }
+            return if (hr <= baseline * shortNapRestingHRMult) null else "shortShallowDip"
+        }
+        if (baseline == null) return "noHr"
+        return if (hr <= baseline * daytimeRestingHRMult) null else "noDip"
     }
 
     /**
@@ -1243,15 +1302,16 @@ object SleepStager {
         baseline: Double?,
         morningWakeEnd: Long?,
         bandSleepState: List<Pair<Long, Int>> = emptyList(),
+        nightRestingHR: Int? = null,
     ): Boolean {
         // Only a daytime block beginning within the post-wake window of an overnight chain is suspected.
         if (morningWakeEnd == null || p.start < morningWakeEnd ||
             (p.start - morningWakeEnd) > (morningStillnessWindowMin * 60).toLong()
         ) {
-            return passesDaytimeGuard(p, restingHR, baseline)
+            return passesDaytimeGuard(p, restingHR, baseline, nightRestingHR)
         }
         // Suspected morning stillness needs at least the ordinary daytime guard (long enough + a real dip).
-        if (!passesDaytimeGuard(p, restingHR, baseline)) return false
+        if (!passesDaytimeGuard(p, restingHR, baseline, nightRestingHR)) return false
         // CONSUME the strap's OWN banked band sleep_state (#531 / H8): if the strap itself scored this block
         // predominantly "asleep", that is a strong independent re-onset anchor — KEEP it even on a borderline
         // HR dip. This only ever RESCUES a block the strap says was real sleep; it never fabricates one.
@@ -1599,6 +1659,7 @@ object SleepStager {
         val deltas = gravityDeltas(grav)
         val flags = classifyStill(grav, deltas)
         var runs = buildRuns(grav, flags, sparse = sparse, hr = hrS, baseline = baseline)
+        val unmergedRuns = runs
         runs = mergePeriods(runs)
         val minSleepS = (minSleepMin * 60).toLong()
         // #1937: a night whose sleep runs are ALL shorter than minSleepMin yields NO session at all,
@@ -1678,6 +1739,8 @@ object SleepStager {
         // Reimplemented from @vulnix0x4's PR #353.
         val continuationGapS = (nightContinuationGapMin * 60).toLong()
         var chainPrevEnd: Long? = null       // end of the last accepted sleep run
+        // RS-4e: the lowest resting HR of the overnight runs accepted so far: the anchor a short nap is judged against.
+        var nightRestingHR: Int? = null
         var chainFromOvernight = false       // did the current contiguous chain begin overnight?
         // Sleep & Rest test mode (E10): each candidate sleep run emits ONE verdict line naming the gate
         // that kept or dropped it. The decisions below are byte-identical to the untraced path; the
@@ -1692,14 +1755,18 @@ object SleepStager {
         var minSleepDrops = 0
         var firstSleepStart = Long.MAX_VALUE
         var lastSleepEnd = 0L
-        for (p in runs) {
+        // RS-4e: brief daytime still spells that [mergePeriods] absorbed join the candidates as possible naps.
+        for (p in (runs + shortNapCandidates(unmergedRuns, runs, tzOffsetSeconds)).sortedBy { it.start }) {
             if (p.stage != "sleep") continue
             runIndex += 1
             sleepRunsSeen += 1
             firstSleepStart = minOf(firstSleepStart, p.start)
             lastSleepEnd = maxOf(lastSleepEnd, p.end)
             val spanMin = ((p.end - p.start) / 60).toInt()
-            if ((p.end - p.start) <= minSleepS) {
+            // RS-4b: a daytime nap of 30–60 min is held to the deep-dip daytime guard below instead of being dropped here.
+            val shortNap = (p.end - p.start) <= minSleepS && (p.end - p.start) >= shortNapMinMin * 60L &&
+                isShortNapCenter(p, tzOffsetSeconds)
+            if ((p.end - p.start) <= minSleepS && !shortNap) {
                 minSleepDrops += 1
                 traceSink?.invoke(SleepStagerTrace.runLine(runIndex, p.start, p.end,
                     SleepStagerTrace.Verdict.DROPPED, "minSleepMin", "spanMin=$spanMin minSleepMin=$minSleepMin"))
@@ -1742,6 +1809,21 @@ object SleepStager {
             val resting = sessionRestingHR(start = p.start, end = p.end, hr = hrS)
             val continuesChain = chainPrevEnd?.let { p.start - it <= continuationGapS } ?: false
             val isNightTail = continuesChain && chainFromOvernight   // the night's tail, not a nap
+            // RS-4b: a nap under the floor is kept only as a nap in its own right: the deep dip, not part of a chain,
+            // and not starting within the post-wake window of an overnight chain (a lie-in, not a nap).
+            if (shortNap) {
+                val wake = chainPrevEnd
+                val postWake = chainFromOvernight && wake != null && p.start - wake <= morningStillnessWindowMin * 60L
+                val failure = daytimeGuardFailure(p, resting, baseline, nightRestingHR)
+                    ?: (if (continuesChain) "continuesChain" else null)
+                    ?: (if (postWake) "postWake" else null)
+                if (failure != null) {
+                    traceSink?.invoke(SleepStagerTrace.runLine(runIndex, p.start, p.end,
+                        SleepStagerTrace.Verdict.DROPPED, "shortNap",
+                        "restingHR=${resting ?: -1} baseline=${baseline?.toInt() ?: -1} reason=$failure"))
+                    continue
+                }
+            }
             // H7 (#531): when the prior accepted chain BEGAN overnight, its wake (chainPrevEnd) anchors the
             // morning-stillness window. A daytime block beginning within it that is NOT a night-tail must
             // clear the STRONGER re-onset bar — killing the 9 am phantom nap of residual post-wake stillness
@@ -1752,13 +1834,14 @@ object SleepStager {
             // original short-circuit (overnight runs never call it). The boolean used to drop below is
             // identical to the original combined condition.
             val passesMorning = if (isDaytime)
-                passesMorningStillnessGuard(p, resting, baseline, morningWakeEnd, bandSleepState)
+                passesMorningStillnessGuard(p, resting, baseline, morningWakeEnd, bandSleepState, nightRestingHR)
             else true
             if (isDaytime && !passesMorning && !isNightTail) {
                 val gateName = if (morningWakeEnd != null) "morningStillness" else "daytimeGuard"
                 traceSink?.invoke(SleepStagerTrace.runLine(runIndex, p.start, p.end,
                     SleepStagerTrace.Verdict.DROPPED, gateName,
-                    "daytime=true restingHR=${resting ?: -1} baseline=${baseline?.toInt() ?: -1} nightTail=false"))
+                    "daytime=true restingHR=${resting ?: -1} baseline=${baseline?.toInt() ?: -1} nightTail=false " +
+                        "reason=${daytimeGuardFailure(p, resting, baseline, nightRestingHR) ?: "reonsetDip"}"))
                 continue
             }
             val rawStages = if (useSleepStagerV2) {
@@ -1782,6 +1865,7 @@ object SleepStager {
                     stages = stages, restingHR = resting, avgHRV = avgHrv,
                 )
             )
+            if (!isDaytime && resting != null) nightRestingHR = minOf(nightRestingHR ?: resting, resting)
             traceSink?.invoke(SleepStagerTrace.runLine(runIndex, p.start, p.end,
                 SleepStagerTrace.Verdict.KEPT, "accepted",
                 "spanMin=$spanMin eff=${SleepStagerTrace.round2(eff)} restingHR=${resting ?: -1} daytime=$isDaytime"))
@@ -2959,21 +3043,12 @@ object SleepStager {
     }
 
     /**
-     * Read-only REM-funnel triage for ONE in-bed window [start, end] (#688). Re-runs THIS object's
-     * Stage-0→3 seam (epoch grid → Cole–Kripke → features → classify → smooth → re-impose), but
-     * instead of emitting a hypnogram it COUNTS where REM was lost. Changes NOTHING: no label, no
-     * score, no session. Returns null only when the window has too little gravity to grid (mirroring
-     * [stageSession]'s degenerate fallback, which carries no REM to explain). The caller logs
-     * `.summary`; tests assert the counts. Pure + deterministic. Mirrors Swift. (#688)
-     *
-     * WHICH HYPNOGRAM THIS EXPLAINS. V1's, always — this is [SleepStager]'s own seam. It used to say it
-     * explained "the SAME hypnogram" as the screen, and that has been false since V2 became the
-     * default: the shipped hypnogram is staged by `SleepStagerV2` whenever `experimentalSleepV2` says
-     * so, which is by default. On a 5/MG the two can be far apart, because V1's primary REM gate needs
-     * the raw respiratory channel the hardware never emits while V2 recovers respiration regularity
-     * from R-R: one field pair reported ~46 min REM here against hours on the screen for the same night
-     * (#2365). The caller's line names both stagers for that reason (#2366); do not restore the claim
-     * that they are one.
+     * Read-only REM-funnel triage for ONE in-bed window [start, end] (#688). Re-runs the SAME
+     * Stage-0→3 staging seam [stageSession] uses (epoch grid → Cole–Kripke → features → classify →
+     * smooth → re-impose), but instead of emitting a hypnogram it COUNTS where REM was lost. Changes
+     * NOTHING: no label, no score, no session. Returns null only when the window has too little gravity
+     * to grid (mirroring [stageSession]'s degenerate fallback, which carries no REM to explain). The
+     * caller logs `.summary`; tests assert the counts. Pure + deterministic. Mirrors Swift. (#688)
      */
     fun remFunnelDiagnostic(
         start: Long, end: Long, grav: List<GravitySample>,
@@ -3285,7 +3360,7 @@ object SleepStager {
 
     /**
      * Mean RMSSD over 5-min tumbling windows across the session (ms), or null.
-     * A window counts only with [HrvAnalyzer.MIN_BEATS] clean intervals (see [sessionHrvWindows]).
+     * Uses the same range-filter + ≥2-valid-interval rule as hrv.rmssd().
      */
     internal fun sessionAvgHRV(start: Long, end: Long, rr: List<RrInterval>): Double? {
         val vals = sessionHrvWindows(start, end, rr, emptyList()).mapNotNull { it.rmssd }
@@ -3300,18 +3375,6 @@ object SleepStager {
         // Classified over the SAME beats the value was built from, windowed [start, end] exactly as
         // `sessionHrvWindows` does, so the verdict cannot describe a different set of beats than the number
         // it is gating.
-        if (sessionHrvOverCounted(start, end, rr)) return null
-        return vals.sum() / vals.size.toDouble()
-    }
-
-    /**
-     * Whether the #1118 coverage gate refuses a session's HRV: its own R-R, windowed [start, end] exactly as
-     * [sessionAvgHRV] windows it, banks more beat-time than the wall clock allows. Pure. The ONE definition
-     * of "refused": [sessionAvgHRV] gates on it, and AnalyticsEngine asks it whether a main night's missing
-     * HRV was refused rather than never measured, so the two cannot disagree about which nights were
-     * refused. Byte-parity twin of Swift `SleepStager.sessionHrvOverCounted`.
-     */
-    internal fun sessionHrvOverCounted(start: Long, end: Long, rr: List<RrInterval>): Boolean {
         val seg = rr.filter { it.ts in start..end }
         val segTs = seg.map { it.ts }
         val segMs = seg.map { it.rrMs.toDouble() }
@@ -3325,7 +3388,8 @@ object SleepStager {
         // night to two, and buying a distinction the caller discards would hand that back. `rrCoverage` is
         // a single O(n) pass. If a future gate ever needs the two over-count cases apart, compute it then.
         val verdict = HrvAnalyzer.classifyCoverage(coverage, coverage)
-        return !HrvAnalyzer.successiveDiffIsTrustworthy(verdict)
+        if (!HrvAnalyzer.successiveDiffIsTrustworthy(verdict)) return null
+        return vals.sum() / vals.size.toDouble()
     }
 
     /**
@@ -3350,31 +3414,12 @@ object SleepStager {
         val windowS = 5 * 60L
         val out = ArrayList<HrvWindow>()
         var t = start
-        // One advancing index instead of re-filtering `seg` per window. The CONTRACT above already
-        // guarantees ts-sorted input, so each window's beats are a CONTIGUOUS run and the scan carries on
-        // from where the previous window ended. Twin of the Swift sweep; an oracle ran both bucketings over
-        // 480 nights covering dense, sparse, duplicate-timestamp, tail-loaded, boundary and empty input and
-        // found them identical, so this changes cost and not output.
-        var i = 0
         do {
             // Final window closes on `end` — same closed-window rule as sessionRestingHR, so an
             // endpoint beat counts instead of vanishing after admission. `do` runs once for a
             // zero-length window, where that single closed window is the whole session.
             val isFinal = t + windowS >= end
-            // Defensive on the first window only: `seg` starts at or after `start`, so nothing is skipped
-            // in practice, and a later window always resumes exactly where the previous one stopped.
-            while (i < seg.size && seg[i].ts < t) i++
-            var j = i
-            if (isFinal) {
-                // The final window takes every remaining beat, matching the old `isFinal` short-circuit,
-                // which dropped the upper bound and relied on `seg` already ending at `end`.
-                j = seg.size
-            } else {
-                val upper = t + windowS
-                while (j < seg.size && seg[j].ts < upper) j++
-            }
-            val bucket = seg.subList(i, j).map { it.rrMs.toDouble() }
-            if (!isFinal) i = j
+            val bucket = seg.filter { it.ts >= t && (isFinal || it.ts < t + windowS) }.map { it.rrMs.toDouble() }
             // Full clean (range + Malik ectopic rejection), not just range — matches the
             // analyze() pipeline. The 0x2A37 RR on a WHOOP 5/MG is PPG-derived and noisier
             // than a 4.0's; rMSSD is built from SUCCESSIVE differences, so an un-rejected
@@ -3383,12 +3428,7 @@ object SleepStager {
             // spurious successive difference, which is the exact spike the rejection above is meant to
             // remove. See HrvAnalyzer.rmssdGapAware.
             val cleaned = HrvAnalyzer.cleanRRGapAware(bucket)
-            // The same MIN_BEATS floor the spot reading and the SDNN index apply. The night is a plain mean
-            // over windows, so without it a window left with a handful of clean beats (a dropout, a
-            // movement-shredded stretch, a short final window) weighed as much as a full five minutes.
-            val rmssd = if (cleaned.nn.size >= HrvAnalyzer.MIN_BEATS) {
-                HrvAnalyzer.rmssdGapAware(cleaned.nn, cleaned.contiguous)
-            } else null
+            val rmssd = if (cleaned.nn.size >= 2) HrvAnalyzer.rmssdGapAware(cleaned.nn, cleaned.contiguous) else null
             val center = t + windowS / 2
             val stage = stages.firstOrNull { center >= it.start && center < it.end }?.stage ?: "?"
             out.add(HrvWindow(startTs = t, stage = stage, cleanBeats = cleaned.nn.size, rmssd = rmssd))

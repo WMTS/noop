@@ -162,7 +162,7 @@ fun LabBookScreen(vm: AppViewModel) {
     // `when {}` item (it's a user-entered, bounded set, not unbounded history), so its appearance is
     // byte-identical; the sheets below the scaffold are untouched.
     LazyScreenScaffold(
-        title = uiString(R.string.l10n_lab_book_screen_lab_book_f966c140),
+        title = if (ridgeShell) stringResource(R.string.nav_lab_book) else uiString(R.string.l10n_lab_book_screen_lab_book_f966c140),
         subtitle = "Your bloods, BP and body numbers. Kept private, on this phone.",
     ) {
         // Header card: count + scope + add action.
@@ -198,7 +198,8 @@ fun LabBookScreen(vm: AppViewModel) {
                         Icon(Icons.Filled.Info, contentDescription = null, tint = Palette.textTertiary, modifier = Modifier.size(18.dp))
                     }
                 }
-                Text(
+                // B2 Hub3c: under Ridge the card is short; the notebook-not-a-lab note is the first bullet of the info sheet.
+                if (!ridgeShell) Text(
                     uiString(R.string.l10n_lab_book_screen_it_s_a_notebook_not_a_45835e98),
                     style = NoopType.subhead,
                     color = Palette.textSecondary,
@@ -227,7 +228,10 @@ fun LabBookScreen(vm: AppViewModel) {
                     Text(uiString(R.string.l10n_lab_book_screen_import_readings_7ad0d28f), style = NoopType.headline, color = Palette.textPrimary, modifier = Modifier.weight(1f))
                 }
                 Text(
-                    uiString(R.string.l10n_lab_book_screen_bring_in_a_markers_csv_date_1090bec2),
+                    uiString(R.string.l10n_lab_book_screen_bring_in_a_markers_csv_date_1090bec2) +
+                        " fold onto your existing markers; anything else comes in as a custom marker. " +
+                        "Rows that can't be read are skipped and counted, never guessed. Everything " +
+                        "you import stays on this phone.",
                     style = NoopType.subhead,
                     color = Palette.textSecondary,
                 )
@@ -257,7 +261,9 @@ fun LabBookScreen(vm: AppViewModel) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(uiString(R.string.l10n_lab_book_screen_keep_your_own_numbers_here_1ca6c8ed), style = NoopType.headline, color = Palette.textPrimary)
                         Text(
-                            uiString(R.string.l10n_lab_book_screen_type_in_a_blood_pressure_reading_c276d418),
+                            uiString(R.string.l10n_lab_book_screen_type_in_a_blood_pressure_reading_c276d418) +
+                                " It stays on this phone, and over time you'll see how it lines up with your sleep, " +
+                                "heart rate and recovery.",
                             style = NoopType.subhead,
                             color = Palette.textSecondary,
                         )
@@ -283,7 +289,10 @@ fun LabBookScreen(vm: AppViewModel) {
         item {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                uiString(R.string.l10n_lab_book_screen_lab_book_is_a_private_notebook_d07380ca),
+                uiString(R.string.l10n_lab_book_screen_lab_book_is_a_private_notebook_d07380ca) +
+                    " you enter. It doesn't test, read, diagnose, or advise. Your records never leave this phone; " +
+                    "there's no account or cloud, so it isn't \"HIPAA-covered.\" Always rely on your doctor or " +
+                    "pharmacist to interpret results.",
                 style = NoopType.footnote,
                 color = Palette.textTertiary,
             )
@@ -484,7 +493,8 @@ private fun CorrelationResult(
     val n = pairs.size
     when {
         signal == null -> Text(
-            uiString(R.string.l10n_lab_book_screen_pick_a_wearable_signal_resting_hr_8d8b01a2, window.phrase),
+            uiString(R.string.l10n_lab_book_screen_pick_a_wearable_signal_resting_hr_8d8b01a2) +
+                " marker. NOOP averages the signal over the ${window.phrase} before each reading.",
             style = NoopType.subhead,
             color = Palette.textTertiary,
         )
@@ -512,7 +522,8 @@ private fun CorrelationResult(
                 }
                 Text(insightSentence(markerName, signal.title, r), style = NoopType.subhead, color = Palette.textSecondary)
                 Text(
-                    uiString(R.string.l10n_lab_book_screen_n_readings_used_strengthword_r_directionword_298baf9e, n, strengthWord(r), directionWord(r)),
+                    uiString(R.string.l10n_lab_book_screen_n_readings_used_strengthword_r_directionword_298baf9e, n, strengthWord(r), directionWord(r)) +
+                        "sitting side by side. It's not a medical finding, and it shows association, not cause.",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )
@@ -593,14 +604,23 @@ private fun HistoryRow(markerKey: String, row: LabMarkerRow, onDelete: (String) 
 private fun LabBookDisclaimerSheet(onDismiss: () -> Unit) {
     NoopBottomSheet(onDismiss = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(uiString(R.string.l10n_lab_book_screen_about_lab_book_37bf2691), style = NoopType.title2, color = Palette.textPrimary)
-            Text(uiString(R.string.l10n_lab_book_screen_a_private_notebook_not_a_medical_f63242cb), style = NoopType.subhead, color = Palette.textSecondary)
+            if (ridgeShell) {
+                // LabBook.dc.html: "What Lab book is (and isn't)", four short bullets, "Got it"; the full note follows.
+                Text(stringResource(R.string.lab_ridge_what), style = RidgeType.titleSm, color = Ridge.ink)
+                listOf(R.string.lab_ridge_b1, R.string.lab_ridge_b2, R.string.lab_ridge_b3, R.string.lab_ridge_b4).forEach {
+                    DisclaimerBullet(stringResource(it))
+                }
+                PrimaryActionButton(stringResource(R.string.lab_ridge_got_it), Icons.Filled.Check, onClick = onDismiss)
+                Text(stringResource(R.string.lab_ridge_full_note), style = NoopType.overline, color = Palette.textTertiary, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (!ridgeShell) Text(uiString(R.string.l10n_lab_book_screen_about_lab_book_37bf2691), style = NoopType.title2, color = Palette.textPrimary)
+            if (!ridgeShell) Text(uiString(R.string.l10n_lab_book_screen_a_private_notebook_not_a_medical_f63242cb), style = NoopType.subhead, color = Palette.textSecondary)
             DisclaimerBullet("NOOP stores and lines up the numbers you enter yourself. It does not test you, read your results, give medical advice, or diagnose anything.")
             DisclaimerBullet("Anything you see here (including any side-by-side trend) is your own information shown back to you. It's an association, never a cause, and never a medical finding.")
             DisclaimerBullet("NOOP never decides whether a value is \"normal,\" \"high,\" or \"low.\" Any reference range shown is exactly what you typed from your own report.")
             DisclaimerBullet("Your records never leave this phone. There's no account, no cloud, no NOOP server. Because NOOP is an independent app you run yourself (not a healthcare provider), it isn't \"HIPAA-covered,\" and that protection doesn't apply here; the safety comes from the data being local-only and yours.")
             DisclaimerBullet("Always rely on your doctor, pharmacist, or a qualified professional to interpret results and make decisions. If a number worries you, talk to them, not to an app.")
-            PrimaryActionButton("Got it", Icons.Filled.Check, onClick = onDismiss)
+            if (!ridgeShell) PrimaryActionButton("Got it", Icons.Filled.Check, onClick = onDismiss)
         }
     }
 }
@@ -682,7 +702,10 @@ private fun latestLabel(row: LabMarkerRow?, key: String): String {
 private fun lastTakenCaption(row: LabMarkerRow?): String =
     if (row == null) "no readings yet" else "last taken ${labDayLabel(row.takenAt)}"
 
-private fun formatValue(v: Double, key: String): String = LabValueFormat.value(v, key)
+private fun formatValue(v: Double, key: String): String {
+    val decimals = MarkerCatalog.definition(key)?.decimals ?: 1
+    return if (decimals == 0) Math.round(v).toString() else java.lang.String.format(Locale.US, "%.${decimals}f", v)
+}
 
 private fun latestReferenceText(readings: List<LabMarkerRow>): String? =
     readings.lastOrNull { !it.referenceText.isNullOrEmpty() }?.referenceText

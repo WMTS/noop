@@ -112,6 +112,10 @@ fun FusedRecordScreen(
     }
 
     ScreenScaffold(title = uiString(R.string.l10n_fused_record_screen_your_data_fused_a740fd4a), subtitle = subtitle, modifier = modifier) {
+        if (ridgeShell) {
+            // B2 Hub4 (owner edit, YourData.dc.html): the board's fused list.
+            RidgeFusedBody(record, dayLabel, isMultiSource) { comparing = it }
+        } else {
         if (isMultiSource) DayBadgeRow(record.dayOwner)
 
         if (record.rows.isEmpty()) {
@@ -141,6 +145,7 @@ fun FusedRecordScreen(
 
         PrivacyNote(deviceNoun)
         DisclaimerNote()
+        }
     }
 
     comparing?.let { row ->
@@ -418,12 +423,9 @@ private fun ContributorRow(
             .fillMaxWidth()
             .padding(vertical = 12.dp)
             .semantics {
-                contentDescription = uiString(
-                    if (isWinner) R.string.fused_record_contribution_in_use
-                    else R.string.l10n_fused_record_screen_contrib_source_displayname_fusionformat_value_contrib_d182dd7f,
-                    contrib.source.displayName,
-                    FusionFormat.value(contrib.value, metricKey),
-                )
+                contentDescription =
+                    uiString(R.string.l10n_fused_record_screen_contrib_source_displayname_fusionformat_value_contrib_d182dd7f, contrib.source.displayName, FusionFormat.value(contrib.value, metricKey)) +
+                    if (isWinner) ", in use" else ""
             },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -461,7 +463,8 @@ private fun ContributorRow(
  */
 object FusionFormat {
     fun value(v: Double, metricKey: String): String =
-        when (MetricArbitrationPolicy.kind(metricKey)) {
+        if (metricKey == "vo2max") String.format("%.1f ml/kg/min", v)
+        else when (MetricArbitrationPolicy.kind(metricKey)) {
             MetricArbitrationPolicy.MetricKind.RESTING_HR,
             MetricArbitrationPolicy.MetricKind.HEART_RATE -> "${v.roundToInt()} bpm"
             MetricArbitrationPolicy.MetricKind.HRV -> "${v.roundToInt()} ms"

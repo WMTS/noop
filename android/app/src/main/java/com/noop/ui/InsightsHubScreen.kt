@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.noop.analytics.DoseCurvePoint
 import com.noop.analytics.DoseResponse
@@ -85,7 +87,7 @@ import kotlin.math.roundToInt
 // Insights hub. All maths is in com.noop.analytics (EffectRanker / DoseResponseEngine).
 
 @Composable
-fun InsightsHubScreen(vm: AppViewModel) {
+fun InsightsHubScreen(vm: AppViewModel, onOpenJournal: () -> Unit = {}, onOpenIntelligence: () -> Unit = {}) {
     val days by vm.recentDays.collectAsState()
     val hub = remember { InsightsHubViewModel() }
     val state by hub.state.collectAsState()
@@ -95,16 +97,88 @@ fun InsightsHubScreen(vm: AppViewModel) {
 
     var outcome by remember { mutableStateOf(InsightsOutcome.Recovery) }
     val ranked = remember(state, outcome) { hub.rankFor(state, outcome) }
+    var view by remember { mutableStateOf(WmyView.MOVERS) }
+    var doseId by remember { mutableStateOf<String?>(null) }
+    val viewLabels = WmyView.entries.associateWith { stringResource(it.labelRes) }
 
     // PERF (#707): lazy scaffold — each section (and its standalone Spacer, a real child of the eager
     // `spacedBy(20.dp)` Column) becomes one `item { }`, so the LazyColumn's matching `spacedBy(20.dp)`
     // reproduces identical spacing and only on-screen sections compose + are semantics-walked.
-    LazyScreenScaffold(title = uiString(R.string.l10n_insights_hub_screen_insights_b4510362), subtitle = "Patterns in your own data: association, not cause.") {
+    // R9d: under Ridge this page is the Hub's "What Moves You", not a second page called Insights.
+    LazyScreenScaffold(title = if (ridgeShell) uiString(R.string.insights_page_title) else uiString(R.string.l10n_insights_hub_screen_insights_b4510362), subtitle = "Patterns in your own data: association, not cause.") {
         if (!state.loaded) {
             item {
             NoopCard {
                 Text(uiString(R.string.l10n_insights_hub_screen_reading_your_journal_and_outcomes_4a59af69), style = NoopType.subhead, color = Palette.textTertiary)
             }
+            }
+            return@LazyScreenScaffold
+        }
+
+        if (ridgeShell) {
+            // B2 Hub2b (WhatMovesYou.dc.html): three views, one at a time, then the reading note and two links.
+            item { Text(stringResource(R.string.wmy_ridge_sub), style = TRN_LEGEND, color = Ridge.inkMuted) }
+            item {
+                com.noop.ui.ridge.RidgeSegmentedPills(
+                    items = WmyView.entries.toList(), selected = view, onSelect = { view = it },
+                    label = { viewLabels.getValue(it) }, fill = true,
+                )
+            }
+            when (view) {
+                WmyView.MOVERS -> {
+                    item { RidgeWmyHeader(stringResource(R.string.wmy_ridge_ranked), "What moves your ${outcome.outcomeName.lowercase(Locale.US)}") }
+                    item {
+                        com.noop.ui.ridge.RidgeSegmentedPills(
+                            items = InsightsOutcome.boardOrder, selected = outcome, onSelect = { outcome = it },
+                            label = { it.label }, fill = true,
+                        )
+                    }
+                    if (ranked.isEmpty()) {
+                        item {
+                            com.noop.ui.RidgeAboutCard(
+                                stringResource(R.string.wmy_ridge_none_title),
+                                uiString(R.string.l10n_insights_hub_screen_not_enough_overlap_between_your_journal_0ebdd7a2) +
+                                    " ${outcome.outcomeName.lowercase(Locale.US)} yet. Keep logging. Each behaviour needs days both with and without it before NOOP can read its effect.",
+                            )
+                        }
+                    } else {
+                        ranked.forEach { r -> item(key = r.behavior + outcome.name) { RidgeMoverCard(r, outcome) } }
+                    }
+                }
+                WmyView.DOSE -> {
+                    item { RidgeWmyHeader(stringResource(R.string.wmy_ridge_curve), stringResource(R.string.wmy_ridge_dose)) }
+                    if (state.doseCards.isEmpty()) {
+                        item {
+                            com.noop.ui.RidgeAboutCard(
+                                stringResource(R.string.wmy_ridge_none_title),
+                                uiString(R.string.l10n_insights_hub_screen_log_alcohol_or_late_caffeine_with_dec9dadf) +
+                                    " how much each extra unit tends to move your numbers. Until then it shows typical patterns, clearly labelled as not yet yours.",
+                            )
+                        }
+                    } else {
+                        val chosen = state.doseCards.firstOrNull { it.id == doseId } ?: state.doseCards.first()
+                        item {
+                            com.noop.ui.ridge.RidgeSegmentedPills(
+                                items = state.doseCards, selected = chosen, onSelect = { doseId = it.id },
+                                label = { it.title }, fill = true,
+                            )
+                        }
+                        item(key = chosen.id) { DoseResponseCard(chosen) }
+                    }
+                }
+                WmyView.CORRELATION -> item { RidgeCorrelationView(vm) }
+            }
+            item {
+                com.noop.ui.RidgeAboutCard(
+                    stringResource(R.string.wmy_ridge_how),
+                    stringResource(R.string.wmy_ridge_how_body),
+                )
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(Ridge.space2), modifier = Modifier.fillMaxWidth()) {
+                    com.noop.ui.ridge.RidgeButton(stringResource(R.string.wmy_ridge_open_journal), onOpenJournal, modifier = Modifier.weight(1f), kind = com.noop.ui.ridge.RidgeButtonKind.Secondary)
+                    com.noop.ui.ridge.RidgeButton(stringResource(R.string.wmy_ridge_open_intel), onOpenIntelligence, modifier = Modifier.weight(1f), kind = com.noop.ui.ridge.RidgeButtonKind.Secondary)
+                }
             }
             return@LazyScreenScaffold
         }
@@ -125,7 +199,10 @@ fun InsightsHubScreen(vm: AppViewModel) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Overline("How to read this", color = Palette.textTertiary)
                 Text(
-                    uiString(R.string.l10n_insights_hub_screen_everything_here_is_a_pattern_in_ed2162a6),
+                    uiString(R.string.l10n_insights_hub_screen_everything_here_is_a_pattern_in_ed2162a6) +
+                        " effect size and confidence, never a cause or a diagnosis. Population patterns " +
+                        "are shown as “typical” and are always overridden by your own data once " +
+                        "you have enough of it. Approximations, not WHOOP’s scores; not a medical device.",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )
@@ -150,17 +227,30 @@ private fun MoversSection(
             "What moves your ${outcome.outcomeName.lowercase(Locale.US)}",
             overline = "Ranked · your data",
         )
-        SegmentedPillControl(
-            items = InsightsOutcome.entries.toList(),
-            selection = outcome,
-            label = { it.label },
-            onSelect = onOutcome,
-        )
+        if (ridgeShell) {
+            // SQ9 S3: the board's order (Charge, Rest, HRV, RHR) in a full-width Ridge segmented control.
+            com.noop.ui.ridge.RidgeSegmentedPills(
+                items = InsightsOutcome.boardOrder,
+                selected = outcome,
+                onSelect = onOutcome,
+                label = { it.label },
+                fill = true,
+            )
+        } else {
+            SegmentedPillControl(
+                items = InsightsOutcome.entries.toList(),
+                selection = outcome,
+                label = { it.label },
+                onSelect = onOutcome,
+            )
+        }
 
         if (ranked.isEmpty()) {
             NoopCard {
                 Text(
-                    uiString(R.string.l10n_insights_hub_screen_not_enough_overlap_between_your_journal_0ebdd7a2, outcome.outcomeName.lowercase(Locale.US)),
+                    uiString(R.string.l10n_insights_hub_screen_not_enough_overlap_between_your_journal_0ebdd7a2) +
+                        " ${outcome.outcomeName.lowercase(Locale.US)} yet. Keep logging. Each behaviour " +
+                        "needs days both with and without it before NOOP can read its effect.",
                     style = NoopType.subhead,
                     color = Palette.textTertiary,
                 )
@@ -171,6 +261,21 @@ private fun MoversSection(
                 Box(modifier = Modifier.staggeredAppear(i)) { MoverCard(r, outcome) }
             }
         }
+    }
+}
+
+/** One of the board's three serif tiles on a mover card: an eyebrow label, a serif value, a small caption. */
+@Composable
+private fun RidgeMoverTile(modifier: Modifier, label: String, value: String, caption: String, valueColor: Color) {
+    Column(
+        modifier
+            .background(Ridge.glassFillStrong, RoundedCornerShape(Ridge.radiusSm))
+            .padding(horizontal = Ridge.space2, vertical = Ridge.space3),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        com.noop.ui.ridge.RidgeEyebrow(label)
+        Text(value, style = RidgeType.titleSm, color = valueColor, maxLines = 1)
+        Text(caption, style = RidgeType.bodySm, color = Ridge.inkMuted, maxLines = 1)
     }
 }
 
@@ -222,6 +327,17 @@ private fun MoverCard(r: RankedEffect, outcome: InsightsOutcome) {
             Text(r.sentence(), style = NoopType.body, color = Palette.textSecondary)
 
             // With / without means as uniform StatTiles.
+            if (ridgeShell) {
+                // SQ9 S3: the board's three serif tiles, With / Without / Effect. The serif has no arrows, so the effect
+                // reads "+12%" / "−12%".
+                val signedText = e.pctChange?.let { (if (e.delta >= 0) "+" else "−") + abs(it).roundToInt() + "%" }
+                    ?: ((if (e.delta >= 0) "+" else "−") + String.format(Locale.US, "%.1f", abs(e.delta)))
+                Row(horizontalArrangement = Arrangement.spacedBy(Ridge.space2)) {
+                    RidgeMoverTile(Modifier.weight(1f), uiString(R.string.l10n_insights_hub_screen_with_564f8c6e), outcome.format(e.meanWith), "n = ${e.nWith}", Ridge.ink)
+                    RidgeMoverTile(Modifier.weight(1f), uiString(R.string.l10n_insights_hub_screen_without_cb735356), outcome.format(e.meanWithout), "n = ${e.nWithout}", Ridge.ink)
+                    RidgeMoverTile(Modifier.weight(1f), stringResource(R.string.insights_effect_label), signedText, effectMagnitudeWord(e.cohensD), tintColor)
+                }
+            } else
             Row(horizontalArrangement = Arrangement.spacedBy(Metrics.gap)) {
                 StatTile(
                     modifier = Modifier.weight(1f),
@@ -266,7 +382,9 @@ private fun DoseSection(cards: List<DoseCardData>) {
         if (cards.isEmpty()) {
             NoopCard {
                 Text(
-                    uiString(R.string.l10n_insights_hub_screen_log_alcohol_or_late_caffeine_with_dec9dadf),
+                    uiString(R.string.l10n_insights_hub_screen_log_alcohol_or_late_caffeine_with_dec9dadf) +
+                        " how much each extra unit tends to move your numbers. Until then it shows " +
+                        "typical patterns, clearly labelled as not yet yours.",
                     style = NoopType.subhead,
                     color = Palette.textSecondary,
                 )
@@ -354,7 +472,12 @@ private fun DamageForecast(
         // Overline then the dose stepper on its own row — the choices (0…max+) overflow a ~360dp
         // phone if they share a row with the overline (matches the macOS fix).
         Overline(card.forecastOverline, modifier = Modifier.fillMaxWidth())
-        SegmentedPillControl(
+        if (ridgeShell) {
+            com.noop.ui.ridge.RidgeSegmentedPills(
+                items = card.doseChoices, selected = previewDose, onSelect = onPreviewDose,
+                label = { card.doseChoiceLabel(it) }, fill = true,
+            )
+        } else SegmentedPillControl(
             items = card.doseChoices,
             selection = previewDose,
             label = { card.doseChoiceLabel(it) },
@@ -367,6 +490,20 @@ private fun DamageForecast(
             color = Palette.textSecondary,
         )
 
+        if (ridgeShell) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Ridge.space2)) {
+                RidgeMoverTile(
+                    Modifier.weight(1f), uiString(R.string.l10n_insights_hub_screen_per_extra_card_unitnoun_a92a5e91, card.unitNoun),
+                    signed(r.perUnit, card.outcomeSuffix), if (r.priorDominated) "typical" else "your data",
+                    if (r.perUnit < 0) Ridge.stateLow else Ridge.brand,
+                )
+                RidgeMoverTile(
+                    Modifier.weight(1f), uiString(R.string.l10n_insights_hub_screen_tomorrow_s_card_outcomename_ad70b7f9, card.outcomeName),
+                    projected?.let { "${it.roundToInt()}${card.outcomeSuffix}" } ?: "—",
+                    if (projected != null) "projected · $stepLabel" else "needs a recent day", Ridge.charge,
+                )
+            }
+        } else
         Row(horizontalArrangement = Arrangement.spacedBy(Metrics.gap)) {
             StatTile(
                 modifier = Modifier.weight(1f),
@@ -486,8 +623,13 @@ internal enum class InsightsOutcome(
 ) {
     Recovery("Charge", "Charge", "recovery", true, DomainTheme.Charge, { it.recovery }, { "${it.roundToInt()}%" }),
     Hrv("HRV", "HRV", "hrv", true, DomainTheme.Rest, { it.avgHrv }, { "${it.roundToInt()} ms" }),
-    Sleep("Rest", "Rest", "sleep_performance", true, DomainTheme.Rest, { it.efficiency }, { "${it.roundToInt()}%" }),
-    Rhr("RHR", "Resting HR", "rhr", false, DomainTheme.Stress, { it.restingHr?.toDouble() }, { "${it.roundToInt()} bpm" }),
+    Sleep("Rest", "Rest", "sleep_performance", true, DomainTheme.Rest, { efficiencyPercent(it.efficiency) }, { "${it.roundToInt()}%" }),
+    Rhr("RHR", "Resting HR", "rhr", false, DomainTheme.Stress, { it.restingHr?.toDouble() }, { "${it.roundToInt()} bpm" });
+
+    companion object {
+        /** The order the Hub board lists the outcomes in (Charge, Rest, HRV, RHR). */
+        val boardOrder: List<InsightsOutcome> get() = listOf(Recovery, Sleep, Hrv, Rhr)
+    }
 }
 
 // MARK: - Dose card view-data
@@ -667,4 +809,56 @@ private fun effectMagnitudeWord(d: Double): String = when {
     abs(d) < 0.5 -> "small"
     abs(d) < 0.8 -> "moderate"
     else -> "large"
+}
+
+
+// MARK: - Ridge What moves you (B2 Hub2b)
+
+/** The page's three views (WhatMovesYou.dc.html): the ranked movers, the personal dose curves, and the pair correlations. */
+private enum class WmyView(val labelRes: Int) {
+    MOVERS(R.string.wmy_ridge_movers), DOSE(R.string.wmy_ridge_dose_pill), CORRELATION(R.string.wmy_ridge_corr_pill),
+}
+
+/** An eyebrow over a 24 dp serif heading, the board's section head on this page. */
+@Composable
+private fun RidgeWmyHeader(eyebrow: String, title: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        com.noop.ui.ridge.RidgeEyebrow(eyebrow)
+        Text(title, style = RidgeType.titleSm.copy(fontSize = 24.sp, lineHeight = 28.sp), color = Ridge.ink)
+    }
+}
+
+/**
+ * One mover on the board: the behaviour with its change chip and "next morning" chip, the sentence, and the three
+ * tiles With, Without and Effect (d). The confidence word (Solid, Building, Calibrating) rides in the lag chip.
+ */
+@Composable
+private fun RidgeMoverCard(r: RankedEffect, outcome: InsightsOutcome) {
+    val e = r.effect
+    val good: Boolean? = if (e.delta == 0.0) null else (e.delta > 0) == outcome.higherIsBetter
+    val tone = when (good) { true -> Ridge.brand; false -> Ridge.stateLow; null -> Ridge.inkMuted }
+    val change = e.pctChange?.let { (if (e.delta >= 0) "+" else "−") + abs(it).roundToInt() + "%" }
+        ?: ((if (e.delta >= 0) "+" else "−") + String.format(Locale.US, "%.1f", abs(e.delta)))
+    val confidence = when (r.confidence) { ScoreConfidence.SOLID -> "Solid"; ScoreConfidence.BUILDING -> "Building"; ScoreConfidence.CALIBRATING -> "Calibrating" }
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(r.behavior, style = RidgeType.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp), color = Ridge.ink, modifier = Modifier.weight(1f))
+                Text(
+                    change, style = TRN_LEGEND.copy(fontWeight = FontWeight.SemiBold), color = tone, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(Ridge.radiusPill)).background(tone.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+            Text(
+                stringResource(R.string.wmy_ridge_lag_conf, r.leadLagText, confidence), style = TRN_LEGEND.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = Ridge.ink, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(Ridge.radiusPill)).background(Ridge.glassFillStrong).padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+            Text(r.sentence(), style = RidgeType.bodySm.copy(fontSize = 14.sp, lineHeight = 20.sp), color = Ridge.inkMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(Ridge.space2)) {
+                RidgeMoverTile(Modifier.weight(1f), uiString(R.string.l10n_insights_hub_screen_with_564f8c6e), outcome.format(e.meanWith), "n = ${e.nWith}", Ridge.ink)
+                RidgeMoverTile(Modifier.weight(1f), uiString(R.string.l10n_insights_hub_screen_without_cb735356), outcome.format(e.meanWithout), "n = ${e.nWithout}", Ridge.ink)
+                RidgeMoverTile(Modifier.weight(1f), stringResource(R.string.insights_effect_label), String.format(Locale.US, "d %.2f", e.cohensD), effectMagnitudeWord(e.cohensD), tone)
+            }
+        }
+    }
 }

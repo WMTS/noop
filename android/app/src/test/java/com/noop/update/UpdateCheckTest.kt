@@ -1,5 +1,6 @@
 package com.noop.update
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,5 +28,26 @@ class UpdateCheckTest {
         assertFalse(UpdateCheck.isNewer("1.9", "1.10"))
         assertFalse(UpdateCheck.isNewer("1.39-demo", "1.39")) // demo flavour vs the same release
         assertFalse(UpdateCheck.isNewer("garbage", "1.39"))   // unparseable → not newer (no false alarm)
+    }
+
+    @Test
+    fun noReleasesYetIsUpToDateNotAFailure() {
+        assertEquals(UpdateCheck.Result.UpToDate("12.1.0"), UpdateCheck.classify("[]", "12.1.0"))
+        assertEquals(
+            UpdateCheck.Result.UpToDate("12.1.0"),
+            UpdateCheck.classify("""[{"tag_name":"v13.0.0","html_url":"u","draft":true}]""", "12.1.0"),
+        )
+    }
+
+    @Test
+    fun aNewerReleaseIsAvailableAndTheSameOneIsUpToDate() {
+        val body = """[{"tag_name":"v12.1.1","html_url":"https://x/r","body":"Notes","draft":false}]"""
+        assertTrue(UpdateCheck.classify(body, "12.1.0") is UpdateCheck.Result.Available)
+        assertEquals(UpdateCheck.Result.UpToDate("12.1.1"), UpdateCheck.classify(body, "12.1.1"))
+    }
+
+    @Test(expected = org.json.JSONException::class)
+    fun malformedJsonStillThrowsSoCheckReportsFailed() {
+        UpdateCheck.classify("not json", "12.1.0")
     }
 }

@@ -46,9 +46,11 @@ class MoreNavigationContractTest {
             "Every generated More row must keep using the shared navigation callback",
             source.contains("MoreRow(dest = dest, onClick = { onNavigate(dest.route) })"),
         )
+        // #72: a tap on another tab still switches through navigateTopLevel (state save/restore); a tap on the tab that
+        // owns the stack pops to its root instead of restoring the same stack (RidgeTabStackTest pins that decision).
         assertTrue(
             "Bottom-tab selections must retain top-level state save/restore",
-            source.contains("if (dest.route != currentRoute) nav.navigateTopLevel(dest.route)"),
+            source.contains("RidgeTabTap.SWITCH -> nav.navigateTopLevel(dest.route)"),
         )
     }
 }

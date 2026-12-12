@@ -87,8 +87,9 @@ data class NapConfig(
 
 object NapDetector {
 
-    // ── Defaults (macOS NapConfig parity) ────────────────────────────────────
-    const val DEFAULT_MIN_NAP_MIN: Int = 20
+    // ── Defaults (macOS NapConfig parity, except the minimum) ────────────────
+    /** SQ5-d (owner, 15 Nov 2026): 15 minutes (macOS keeps 20; Ridge is Android-only, so the twin is not changed). */
+    const val DEFAULT_MIN_NAP_MIN: Int = 15
     const val DEFAULT_MAX_NAP_MIN: Int = 90
     const val DEFAULT_STILL_THRESHOLD_G: Double = 0.08
     const val DEFAULT_HR_SETTLE_MARGIN_BPM: Int = 8

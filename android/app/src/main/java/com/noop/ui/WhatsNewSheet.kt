@@ -47,6 +47,12 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun WhatsNewSheet(onClose: () -> Unit) {
+    if (ridgeShell) {
+        // SQ9 S1: a Ridge page. The list is lazy (the changelog grows every release), so it is a LazyColumn under the
+        // header rather than inside the page's scroll column.
+        RidgeWhatsNewPage(onClose)
+        return
+    }
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Palette.surfaceBase,
@@ -179,7 +185,7 @@ private fun ReleaseCard(release: AppChangelog.Release, isLatest: Boolean = false
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SourceBadge(if (release.version.startsWith("Runner")) release.version else "v${release.version}") // Fork
+                SourceBadge("v${release.version}")
                 Text(
                     release.title,
                     style = NoopType.headline,
@@ -202,7 +208,7 @@ private fun ReleaseCard(release: AppChangelog.Release, isLatest: Boolean = false
                             .background(Palette.accent),
                     )
                     Text(
-                        item,
+                        inlineBold(item),
                         style = NoopType.subhead,
                         color = Palette.textSecondary,
                         modifier = Modifier.weight(1f),
@@ -245,4 +251,40 @@ private fun Hairline() {
             .height(1.dp)
             .background(Palette.hairline),
     )
+}
+
+/** B2 Hub5b: the expectations card and one card per release, hosted under the About NOOP tabs. */
+@Composable
+internal fun WhatsNewBody() {
+    RidgeReleaseNotesBody()
+}
+
+/** The Ridge What's new page: the "Hub" eyebrow, the version, then the expectations and one glass card per release. */
+@Composable
+private fun RidgeWhatsNewPage(onClose: () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalGlassCards provides true) {
+        Box(Modifier.fillMaxSize().background(Ridge.bg100)) {
+            com.noop.ui.ridge.RidgePageBackdrop()
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().pageStatusBarPadding(),
+                contentPadding = PaddingValues(
+                    start = Ridge.space5, end = Ridge.space5, top = Ridge.space4,
+                    bottom = Ridge.space6 + BottomBarStyleStore.barHeightForContent(),
+                ),
+                verticalArrangement = Arrangement.spacedBy(Ridge.space4),
+            ) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Ridge.space3)) {
+                            com.noop.ui.ridge.RidgeBackButton(uiString(R.string.l10n_whats_new_sheet_close_bbfa773e), onClose)
+                            com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.nav_hub))
+                        }
+                        Text(uiString(R.string.l10n_whats_new_sheet_noop_appchangelog_current_version_05dae27c, RidgeReleaseNotes.DISPLAY_VERSION), style = RidgeType.titleLg, color = Ridge.ink)
+                        Text(uiString(R.string.l10n_whats_new_sheet_release_notes_cd5af734), style = RidgeType.bodySm, color = Ridge.inkMuted)
+                    }
+                }
+                item { RidgeReleaseNotesBody() }
+            }
+        }
+    }
 }

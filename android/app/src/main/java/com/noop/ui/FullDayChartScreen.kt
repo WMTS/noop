@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -36,10 +37,8 @@ import com.noop.protocol.skinTempCelsius
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.time.ZoneId
 import java.util.Calendar
 import java.util.Locale
-import kotlin.math.roundToInt
 
 // MARK: - Deep Timeline (Android twin of FullDayChartView) — #575
 //
@@ -182,13 +181,6 @@ fun FullDayChartScreen(vm: AppViewModel, onBack: () -> Unit) {
         points
     }
 
-    // Round wall-clock ticks for the RENDERED extent, shared by the gridlines (drawn inside TimelineChart)
-    // and the axis-label strip below so they align. Mirrors the Today HR chart's timeTicks convention.
-    val timeTicks = remember(visible.first, visible.last) {
-        // deepZoom: this is the surface that pinches, so sub-hour tiers are wanted here and only here.
-        chartTimeTicks(visible.first, visible.last, ZoneId.systemDefault(), deepZoom = true)
-    }
-
     // Re-read on metric / source / settled-window / fresh-data change. The DB read picks raw vs buckets.
     LaunchedEffect(metric, ownedOnly, visible.first, visible.last, recentDays) {
         // PERF (#scroll-jank): a pinch/pan reports a NEW window on every gesture frame, each of which
@@ -211,13 +203,43 @@ fun FullDayChartScreen(vm: AppViewModel, onBack: () -> Unit) {
         loading = false
     }
 
+    val ridge = ridgeShell
+    // B2 Hub2a: the board's zoom buttons halve or double the visible window around its middle (Insights.dc.html).
+    val zoomIn = {
+        val mid = (visible.first + visible.last) / 2
+        val half = ((visible.last - visible.first) / 4).coerceAtLeast(30)
+        window = (mid - half)..(mid + half)
+    }
+    val zoomOut = {
+        val mid = (visible.first + visible.last) / 2
+        val half = (visible.last - visible.first)
+        val lo = (mid - half).coerceAtLeast(panBounds.first)
+        val hi = (mid + half).coerceAtMost(panBounds.last)
+        window = if (hi - lo >= dayBounds.last - dayBounds.first) null else lo..hi
+    }
+    CompositionLocalProvider(LocalGlassCards provides ridge) {
     ScreenScaffold(
-        title = stringResource(R.string.deep_timeline_title),
-        subtitle = stringResource(R.string.timeline_subtitle),
+        title = if (ridge) null else stringResource(R.string.deep_timeline_title),
+        subtitle = if (ridge) null else stringResource(R.string.timeline_subtitle),
+        topBackground = if (ridge) screenBackdropSlot(NoopPrefs.showDayCycleBackground(LocalContext.current), false) else null,
     ) {
+        if (ridge) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Ridge.space2)) {
+                com.noop.ui.ridge.RidgeBackButton(stringResource(R.string.l10n_onboarding_screen_back_b52b36b7), onClick = onBack)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(stringResource(R.string.deep_timeline_title), style = RidgeType.titleLg.copy(fontSize = 26.sp, lineHeight = 30.sp), color = Ridge.ink)
+                    Text(stringResource(R.string.timeline_subtitle), style = TRN_LEGEND, color = Ridge.inkMuted)
+                }
+            }
+        }
         // METRIC PILLS — horizontally scrollable so all six fit on a phone.
         Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            SegmentedPillControl(
+            if (ridge) {
+                com.noop.ui.ridge.RidgeSegmentedPills(
+                    items = TimelineMetric.entries.toList(), selected = metric,
+                    onSelect = { metric = it; window = null }, label = { it.title }, fill = false,
+                )
+            } else SegmentedPillControl(
                 items = TimelineMetric.entries.toList(),
                 selection = metric,
                 label = { it.title },
@@ -231,7 +253,10 @@ fun FullDayChartScreen(vm: AppViewModel, onBack: () -> Unit) {
             Spacer(Modifier.weight(1f))
             val ownedLabel = stringResource(R.string.timeline_owned)
             val allLabel = stringResource(R.string.timeline_all)
-            SegmentedPillControl(
+            if (ridge) com.noop.ui.ridge.RidgeSegmentedPills(
+                items = listOf(true, false), selected = ownedOnly,
+                onSelect = { ownedOnly = it }, label = { if (it) ownedLabel else allLabel }, fill = false,
+            ) else SegmentedPillControl(
                 items = listOf(true, false),
                 selection = ownedOnly,
                 label = { if (it) ownedLabel else allLabel },
@@ -262,7 +287,7 @@ fun FullDayChartScreen(vm: AppViewModel, onBack: () -> Unit) {
             )
         }
 
-        NoopCard(tint = Palette.metricRose) {
+        TimelineCardFrame(ridge) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -276,54 +301,54 @@ fun FullDayChartScreen(vm: AppViewModel, onBack: () -> Unit) {
                     }
                 }
 
-                // Chart + X-axis label strip: the chart and its axis-label strip share this Column
-                // so both span exactly the plot width. The chart receives the same timeTicks so its
-                // gridlines align with the labels below.
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(modifier = Modifier.fillMaxWidth().height(280.dp), contentAlignment = Alignment.Center) {
-                        when {
-                            loading && points.isEmpty() ->
-                                Text(stringResource(R.string.timeline_loading_day), style = NoopType.footnote, color = Palette.textTertiary)
-                            points.isEmpty() -> {
-                                // #623: the metric is genuinely UNSUPPORTED on this strap only when it's a
-                                // 5.0-family strap that has never produced it — not merely an empty window.
-                                val metricUnsupported = ownedOnly && isWhoop5 && when (metric) {
-                                    TimelineMetric.Spo2 -> !everSpo2
-                                    TimelineMetric.Respiration -> !everResp
-                                    else -> false
-                                }
-                                EmptyTimelineState(metric, ownedOnly, metricUnsupported)
+                Box(modifier = Modifier.fillMaxWidth().height(280.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        loading && points.isEmpty() ->
+                            Text(stringResource(R.string.timeline_loading_day), style = NoopType.footnote, color = Palette.textTertiary)
+                        points.isEmpty() -> {
+                            // #623: the metric is genuinely UNSUPPORTED on this strap only when it's a
+                            // 5.0-family strap that has never produced it — not merely an empty window.
+                            val metricUnsupported = ownedOnly && isWhoop5 && when (metric) {
+                                TimelineMetric.Spo2 -> !everSpo2
+                                TimelineMetric.Respiration -> !everResp
+                                else -> false
                             }
-                            else -> TimelineChart(
-                                points = displayPoints,
-                                windowStart = visible.first,
-                                windowEnd = visible.last,
-                                bounds = panBounds,   // #986: pan clamp is the rolling 3-day window, not one day
-                                color = metricColor(metric),
-                                modifier = Modifier.fillMaxWidth().height(280.dp),
-                                onWindowChange = { window = it },
-                                timeTicks = timeTicks,
-                            )
+                            EmptyTimelineState(metric, ownedOnly, metricUnsupported)
                         }
-                    }
-                    // X-axis: HH:mm labels aligned to their gridlines via the same wall-clock mapping.
-                    // Hidden when the chart is empty (loading / unsupported) so no labels float alone.
-                    if (displayPoints.isNotEmpty()) {
-                        TimelineTimeAxisLabels(
-                            ticks = timeTicks,
+                        else -> TimelineChart(
+                            points = displayPoints,
                             windowStart = visible.first,
                             windowEnd = visible.last,
+                            bounds = panBounds,   // #986: pan clamp is the rolling 3-day window, not one day
+                            color = metricColor(metric),
+                            modifier = Modifier.fillMaxWidth().height(280.dp),
+                            onWindowChange = { window = it },
                         )
                     }
                 }
 
-                if (displayPoints.isNotEmpty()) {
+                if (displayPoints.isNotEmpty() && !ridge) {
                     val vals = displayPoints.map { it.value }
                     Row(modifier = Modifier.fillMaxWidth()) {
                         TimelineStat(stringResource(R.string.timeline_min), formatValue(metric, vals.minOrNull() ?: 0.0), Modifier.weight(1f))
                         TimelineStat(stringResource(R.string.timeline_avg), formatValue(metric, vals.average()), Modifier.weight(1f))
                         TimelineStat(stringResource(R.string.timeline_max), formatValue(metric, vals.maxOrNull() ?: 0.0), Modifier.weight(1f))
                     }
+                }
+            }
+        }
+        if (ridge) {
+            // The board's two zoom buttons (an alternative to pinching) and the Min / Avg / Max tiles.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                com.noop.ui.ridge.RidgeButton(stringResource(R.string.timeline_zoom_out), { zoomOut() }, modifier = Modifier.weight(1f), kind = com.noop.ui.ridge.RidgeButtonKind.Secondary)
+                com.noop.ui.ridge.RidgeButton(stringResource(R.string.timeline_zoom_in), { zoomIn() }, modifier = Modifier.weight(1f), kind = com.noop.ui.ridge.RidgeButtonKind.Secondary)
+            }
+            if (displayPoints.isNotEmpty()) {
+                val vals = displayPoints.map { it.value }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    com.noop.ui.ridge.RidgeStatTile(stringResource(R.string.timeline_min), formatValue(metric, vals.minOrNull() ?: 0.0), Modifier.weight(1f), boardStyle = true)
+                    com.noop.ui.ridge.RidgeStatTile(stringResource(R.string.timeline_avg), formatValue(metric, vals.average()), Modifier.weight(1f), boardStyle = true)
+                    com.noop.ui.ridge.RidgeStatTile(stringResource(R.string.timeline_max), formatValue(metric, vals.maxOrNull() ?: 0.0), Modifier.weight(1f), boardStyle = true)
                 }
             }
         }
@@ -344,6 +369,17 @@ fun FullDayChartScreen(vm: AppViewModel, onBack: () -> Unit) {
                 )
             }
         }
+    }
+    }
+}
+
+/** The timeline card: a glass card under the Ridge shell, v10's metric-tinted card elsewhere. */
+@Composable
+private fun TimelineCardFrame(ridge: Boolean, content: @Composable () -> Unit) {
+    if (ridge) {
+        com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) { content() }
+    } else {
+        NoopCard(tint = Palette.metricRose) { content() }
     }
 }
 
@@ -583,48 +619,4 @@ private fun dayLabel(dayStartSec: Long, todayStart: Long): String = when (daySta
     todayStart -> "Today"
     todayStart - 86_400 -> "Yesterday"
     else -> java.text.SimpleDateFormat("EEE d MMM", Locale.US).format(java.util.Date(dayStartSec * 1000))
-}
-
-// MARK: - X-axis time labels
-
-/**
- * The Deep Timeline x-axis label strip: one Text per round-time tick, positioned under its gridline
- * via the SAME time→x mapping the chart uses (wall-clock seconds across the visible window). A tick
- * label that would collide with its neighbour is skipped rather than overlapped. Mirrors the Today
- * HR chart's HrTimeAxisLabels (TodayScreen.kt), adapted to the Timeline's wall-clock x mapping.
- */
-@Composable
-private fun TimelineTimeAxisLabels(
-    ticks: List<Pair<Long, String>>,
-    windowStart: Long,
-    windowEnd: Long,
-) {
-    if (ticks.isEmpty()) return
-    Layout(
-        modifier = Modifier.fillMaxWidth(),
-        content = {
-            ticks.forEach { (_, label) ->
-                Text(label, style = NoopType.footnote, color = Palette.textTertiary, maxLines = 1)
-            }
-        },
-    ) { measurables, constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val placeables = measurables.map { it.measure(loose) }
-        val width = constraints.maxWidth
-        val height = placeables.maxOfOrNull { it.height } ?: 0
-        val span = (windowEnd - windowStart).coerceAtLeast(1L)
-        layout(width, height) {
-            var lastRight = Int.MIN_VALUE
-            ticks.forEachIndexed { i, (ts, _) ->
-                val p = placeables[i]
-                val frac = ((ts - windowStart).toDouble() / span).coerceIn(0.0, 1.0)
-                val x = (frac * width - p.width / 2f).roundToInt().coerceIn(0, (width - p.width).coerceAtLeast(0))
-                // Skip a label that would overlap its neighbour.
-                if (x > lastRight) {
-                    p.place(x, 0)
-                    lastRight = x + p.width + 8
-                }
-            }
-        }
-    }
 }

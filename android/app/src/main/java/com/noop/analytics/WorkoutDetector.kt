@@ -747,7 +747,12 @@ object Calories {
         // at mergeGapS (150 s) — the detector's own "still continuous, not resting" threshold —
         // so a brief dropout is fully counted but a wear gap can't inflate one reading. At a
         // steady 1 Hz every interval is ~1 s: behaviour is unchanged.
-        val ordered = hrSamples.sortedBy { it.ts }
+        // Two samples with the SAME timestamp are one instant, not two seconds of effort: the gap to the next sample is
+        // 0, and the "no later sample" rule below would credit each a full second, so a stream with several updates a second
+        // read several times too high (a live-recorded run showed about 1.4x). Keep the LAST sample of each second.
+        val ordered = hrSamples.sortedBy { it.ts }.let { sorted ->
+            sorted.filterIndexed { i, sample -> i == sorted.lastIndex || sorted[i + 1].ts != sample.ts }
+        }
         var totalKcal = 0.0
         for (i in ordered.indices) {
             val bpm = ordered[i].bpm.toDouble()
@@ -880,4 +885,31 @@ object Calories {
     ): Double {
         return estimateDayEnergy(hrSamples, profile, hrmax, restingHR).totalKcal
     }
+
+    /**
+     * RS-4c: a day's (or wake-to-wake cycle's) energy with RESTING burn credited for every second of [windowSeconds],
+     * worn or not: metabolism does not stop when the strap is off, and counting only worn seconds left the total a
+     * fraction of a day short. Active energy is [estimateDayEnergy]'s, unchanged. An on-device estimate, as above.
+     */
+    fun estimateWindowEnergy(
+        hrSamples: List<HrSample>,
+        profile: UserProfile,
+        hrmax: Double?,
+        restingHR: Double?,
+        windowSeconds: Double,
+    ): DayEnergyEstimate {
+        val e = estimateDayEnergy(hrSamples, profile, hrmax, restingHR)
+        val rate = restingKcalPerS(
+            resolveCoeffs(profile.sex),
+            if (profile.weightKg > 0) profile.weightKg else 70.0,
+            if (profile.heightCm > 0) profile.heightCm else 170.0,
+            if (profile.age > 0) profile.age else 30.0,
+        )
+        return e.copy(restingKcal = rate * windowSeconds.coerceAtLeast(0.0))
+    }
+
+    /** RS-4c: the day's Calories: resting energy plus the LARGER of the heart-rate activity estimate and the phone's
+     *  own Active Energy (Health Connect), so a walking day the heart rate barely shows still counts. */
+    fun dayTotal(e: DayEnergyEstimate, phoneActiveKcal: Double?): Double =
+        e.restingKcal + maxOf(e.activeKcal, phoneActiveKcal?.takeIf { it > 0.0 } ?: 0.0)
 }

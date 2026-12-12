@@ -42,8 +42,21 @@ enum class SleepSection(val raw: String, val title: String) {
     HOURS_VS_NEEDED("hoursVsNeeded", "Hours vs Needed"),
     CONSISTENCY("consistency", "Consistency");
 
+    /**
+     * Whether the Arrange sheet offers this section. Sleep marks and Night detail are off the page (B2-4b-4), and under
+     * Ridge Hours vs Needed is a fixed card near the top (B2-4a-3), so it is not arrangeable there either.
+     */
+    fun isOffered(ridge: Boolean): Boolean = this !in removedFromPage && !(ridge && this == HOURS_VS_NEEDED)
+
     companion object {
         fun fromRaw(raw: String?): SleepSection? = entries.firstOrNull { it.raw == raw }
+
+        /**
+         * Sections the owner took off the Sleep page: Sleep marks and Night detail (19 Nov, B2-4b-4), the Sleep-debt ledger
+         * and Stages vs typical (25 Nov, RS-1-2: the debt chart and the stage cards already show both). Kept as enum cases so
+         * saved layouts still decode.
+         */
+        val removedFromPage: Set<SleepSection> = setOf(SLEEP_MARKS, NIGHT_DETAIL, SLEEP_DEBT, STAGES_VS_TYPICAL)
 
         /** The original, hard-coded card order — the default when the layout isn't customised. Matches the
          *  pre-customisation render order in SleepScreen below the pinned Sleep-performance hero. (Naps

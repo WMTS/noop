@@ -233,7 +233,9 @@ class DayCaloriesTest {
         fun hr(tsOffsetSec: Long, bpm: Int) =
             com.noop.data.HrSample(deviceId = "t", ts = noon + tsOffsetSec, bpm = bpm)
         val nightWindow = (0 until 600).map { hr(it.toLong(), 120) }
-        val fullDay = nightWindow + (0 until 600).map { hr(3L * 3_600 + it, 120) }
+        // RS-4c: resting energy now covers the whole day either way, so the afternoon must add ACTIVE energy (above
+        // the 50% HRR gate) for the full-day stream to show.
+        val fullDay = nightWindow + (0 until 600).map { hr(3L * 3_600 + it, 160) }
         val clipped = AnalyticsEngine.analyzeDay(day = day, hr = nightWindow, profile = UserProfile()).daily.activeKcalEst
         val full = AnalyticsEngine.analyzeDay(
             day = day, hr = nightWindow, dayHr = fullDay, profile = UserProfile(),
@@ -304,5 +306,25 @@ class DayCaloriesTest {
         assertEquals(forward.restingKcal, reversed.restingKcal, 1e-12)
         assertEquals("the tie resolves to the lower reading, so no active energy is credited",
             0.0, forward.activeKcal, 1e-12)
+    }
+
+    @Test
+    fun windowEnergyCreditsRestingForTheWholeWindow_notJustWornSeconds() {
+        // RS-4c: ten minutes of readings in a 24 h window still credit a full day of resting burn.
+        val samples = (0 until 600).map { com.noop.data.HrSample(deviceId = "t", ts = 1_000L + it, bpm = 60) }
+        val p = UserProfile(weightKg = 80.0, heightCm = 180.0, age = 30.0, sex = "male")
+        val worn = Calories.estimateDayEnergy(samples, p, 190.0, 60.0)
+        val day = Calories.estimateWindowEnergy(samples, p, 190.0, 60.0, 86_400.0)
+        assertEquals(worn.activeKcal, day.activeKcal, 1e-9)
+        assertEquals(worn.restingKcal * 86_400.0 / worn.observedSeconds, day.restingKcal, 1e-6)
+        assertTrue("a whole day's resting burn is a BMR-sized number", day.restingKcal in 1_500.0..2_200.0)
+    }
+
+    @Test
+    fun dayTotalTakesTheLargerActivityFigure() {
+        val e = Calories.DayEnergyEstimate(restingKcal = 1_800.0, activeKcal = 150.0, observedSeconds = 0.0)
+        assertEquals(2_720.0, Calories.dayTotal(e, 920.0), 1e-9)   // the phone saw the walking
+        assertEquals(1_950.0, Calories.dayTotal(e, 100.0), 1e-9)   // heart rate saw more
+        assertEquals(1_950.0, Calories.dayTotal(e, null), 1e-9)    // no phone figure
     }
 }

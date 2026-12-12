@@ -128,7 +128,7 @@ fun HydrationScreen(viewModel: AppViewModel) {
     var importedMl by remember { mutableStateOf(0.0) }
     LaunchedEffect(reloadTick) {
         totalMl = runCatching { HydrationStore.total(viewModel.repo) }.getOrDefault(0.0)
-        history = runCatching { HydrationStore.history(viewModel.repo, days = 7) }.getOrDefault(emptyList())
+        history = runCatching { HydrationStore.history(viewModel.repo, days = if (ridgeShell) 14 else 7) }.getOrDefault(emptyList())
         importedMl = runCatching { HydrationStore.importedTotal(viewModel.repo) }.getOrDefault(0.0)
     }
 
@@ -193,7 +193,40 @@ fun HydrationScreen(viewModel: AppViewModel) {
         // figure counting up over it, floating on the frosted translucent-black liquid hero card so it reads
         // crisp on the day-of-sky. The daily goal is a LiquidTube beneath. Same fraction math + accent +
         // litre values as the GlowRing this replaced. Mirrors the iOS liquid hero idiom (HeroScoreVessel).
-        item {
+        if (ridgeShell) item {
+            // SQ9 S4: the board's water orb (the Ridge LiquidOrb, glass style, in the Effort blue) with the litres inside,
+            // the amount in the serif, the share of the goal and the goal note under it. The LiquidTube it replaces
+            // said the same thing twice.
+            val pct = kotlin.math.min(100, (fraction * 100).toInt())
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Ridge.space2)) {
+                LiquidOrb(
+                    fraction = fraction.toDouble().coerceIn(0.0, 1.0),
+                    display = String.format(Locale.US, "%.1fL", totalMl / 1000.0),
+                    liquid = RidgeLiquid.EFFORT,
+                    diameter = 184.dp,
+                    animated = totalMl > 0.0,
+                    glass = true,
+                )
+                Text(
+                    uiString(R.string.l10n_hydration_screen_totalml_toint_ml_522b262a, totalMl.toInt()),
+                    style = RidgeType.numeralMd, color = Ridge.ink,
+                )
+                Text(
+                    uiString(R.string.l10n_hydration_screen_kotlin_math_min_100_fraction_100_72f2dfde, pct),
+                    style = RidgeType.bodySm, color = Ridge.inkMuted,
+                )
+                Text(
+                    uiString(R.string.l10n_hydration_screen_a_simple_goal_that_adjusts_to_723dc08a),
+                    style = RidgeType.bodySm, color = Ridge.inkSubtle, textAlign = TextAlign.Center,
+                )
+                // The board's line, with the figure the rule really gives for today's Effort.
+                val bump = HydrationGoal.effortBump(strain)
+                if (bump > 0) Text(
+                    stringResource(R.string.hyd_ridge_bump, bump),
+                    style = RidgeType.bodySm, color = Ridge.inkSubtle, textAlign = TextAlign.Center,
+                )
+            }
+        } else item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -269,7 +302,15 @@ fun HydrationScreen(viewModel: AppViewModel) {
         // LOG TILES — Sip / Cup / Bottle, as liquid-press tiles (the log controls). Each owns its own
         // interactionSource wired to BOTH its clickable and liquidPress, so the whole tile settles inward on
         // press (the iOS LiquidPressStyle feel), routing the SAME `log(...)` amounts as before.
-        item {
+        if (ridgeShell) item {
+            // SQ9 S4: four tiles as on the board: Sip, Cup, Bottle with their amounts, and Custom (opens the amount dialog).
+            Row(horizontalArrangement = Arrangement.spacedBy(Ridge.space2), modifier = Modifier.fillMaxWidth()) {
+                RidgeLogTile(uiString(R.string.l10n_hydration_screen_sip_78cca3e8), HydrationGoal.SIP_ML, Icons.Filled.WaterDrop, Modifier.weight(1f)) { log(HydrationGoal.SIP_ML) }
+                RidgeLogTile(uiString(R.string.l10n_hydration_screen_cup_04b95071), HydrationGoal.CUP_ML, Icons.Filled.LocalDrink, Modifier.weight(1f)) { log(HydrationGoal.CUP_ML) }
+                RidgeLogTile(uiString(R.string.l10n_hydration_screen_bottle_3b8ac6c7), HydrationGoal.BOTTLE_ML, Icons.Filled.LocalDrink, Modifier.weight(1f)) { log(HydrationGoal.BOTTLE_ML) }
+                RidgeLogTile(stringResource(R.string.hydration_custom_tile), null, Icons.Filled.Add, Modifier.weight(1f)) { showCustom = true }
+            }
+        } else item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 LiquidLogTile(
                     label = uiString(R.string.l10n_hydration_screen_sip_78cca3e8),
@@ -294,7 +335,7 @@ fun HydrationScreen(viewModel: AppViewModel) {
         // #798 - "Custom" (a bespoke container size). Full-width secondary button under the quick-add tiles;
         // opens the custom-amount dialog so any ml the presets don't cover can be logged. (Kept as a
         // NoopButton — it carries its own press feedback and this is a secondary affordance, not a quick-log.)
-        item {
+        if (!ridgeShell) item {
             NoopButton(
                 text = uiString(R.string.l10n_hydration_screen_custom_amount_f7219236),
                 leadingIcon = Icons.Filled.Add,
@@ -302,7 +343,7 @@ fun HydrationScreen(viewModel: AppViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             ) { showCustom = true }
         }
-        item {
+        if (!ridgeShell) item {
             Text(
                 uiString(R.string.l10n_hydration_screen_sip_hydrationgoal_sip_ml_ml_cup_287647f5, HydrationGoal.SIP_ML, HydrationGoal.CUP_ML, HydrationGoal.BOTTLE_ML),
                 style = NoopType.footnote,
@@ -315,7 +356,7 @@ fun HydrationScreen(viewModel: AppViewModel) {
         item {
             NoopCard(padding = 18.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Overline("Last 7 days")
+                    Overline(if (ridgeShell) stringResource(R.string.hyd_ridge_last_14) else "Last 7 days")
                     HydrationHistoryBars(history = history, goalMl = goalMl, accent = accent)
                 }
             }
@@ -326,7 +367,7 @@ fun HydrationScreen(viewModel: AppViewModel) {
         item {
             NoopCard(padding = 18.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Overline("Today")
+                    Overline(if (ridgeShell) stringResource(R.string.hyd_ridge_logged) else "Today")
                     if (totalMl <= 0.0) {
                         Text(
                             uiString(R.string.l10n_hydration_screen_no_drinks_logged_yet_tap_sip_cc0d2f72),
@@ -470,6 +511,28 @@ private fun LiquidLogTile(
     }
 }
 
+/** One of the board's four log tiles: a glass card with a line icon, a label and, for a preset, its amount in ml. */
+@Composable
+private fun RidgeLogTile(label: String, ml: Int?, icon: ImageVector, modifier: Modifier = Modifier, onLog: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(Ridge.radiusMd))
+            .ridgeGlass(radius = Ridge.radiusMd)
+            .clickable(interactionSource = interaction, indication = null, onClickLabel = "Log $label", onClick = onLog)
+            .padding(vertical = Ridge.space3, horizontal = Ridge.space1),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Ridge.space1),
+    ) {
+        Icon(icon, contentDescription = null, tint = Ridge.brand, modifier = Modifier.size(20.dp))
+        Text(label, style = RidgeType.bodySm, color = Ridge.ink, maxLines = 1, textAlign = TextAlign.Center)
+        Text(
+            if (ml != null) uiString(R.string.l10n_hydration_screen_totalml_toint_ml_522b262a, ml) else " ",
+            style = RidgeType.eyebrow.copy(letterSpacing = 0.sp), color = Ridge.inkMuted, maxLines = 1,
+        )
+    }
+}
+
 /**
  * The 7-day mini bar history: one flat rounded bar per day, height = day total ÷ goal (clamped to 1), with
  * the weekday initial beneath. Today's bar is the accent blue; prior days a muted accent. Empty days render
@@ -511,7 +574,17 @@ private fun HydrationHistoryBars(
                 }
             }
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (ridgeShell && history.size > 7) {
+            // The board's two labels under the fourteen bars: the first day, and Today.
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val first = runCatching { java.time.LocalDate.parse(history.first().first) }.getOrNull()
+                Text(
+                    first?.let { dayLabel(it) } ?: "",
+                    style = NoopType.caption, color = Palette.textTertiary,
+                )
+                Text(stringResource(R.string.hyd_ridge_today), style = NoopType.caption, color = Palette.textTertiary)
+            }
+        } else Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             history.forEach { (dayKey, _) ->
                 Text(
                     weekdayInitial(dayKey),

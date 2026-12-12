@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Fork-only (noop-staging): debug builds are the testing/staging app. The package is already
-  com.noop.whoop.debug (debug applicationIdSuffix), so it installs ALONGSIDE the official NOOP
-  (com.noop.whoop) with its own data. This override gives it a distinct launcher name so the two
-  are tellable apart on the home screen. (Rick fork: renamed "NOOP Runner", id suffix .rick.) Build-type source set wins over main/flavor, so
-  assembleFullDebug shows "NOOP Staging". Mirrors how the demo flavor labels itself "NOOP Demo".
+  Debug builds of Noop Ridge (com.noop.app.ridge.debug) install beside the release and beside every v10 NOOP
+  build, so the launcher name says which one this is. The build-type source set wins over main and the flavors,
+  so the demo debug build sets its own name in src/demoDebug.
 -->
 <resources>
-    <string name="app_name">NOOP Runner</string>
+    <string name="app_name">Noop Ridge Debug</string>
+    <!-- Ridge R1a: the debug-only metric inspector's launcher label. -->
+    <string name="metric_inspector_label">Ridge metrics</string>
 </resources>

@@ -8,4 +8,11 @@
     <color name="text_primary">#FFF4F7F5</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- Noop Ridge (R7c): the tokens the platform date and time pickers need (RidgeTheme.kt's Ridge object). -->
+    <color name="ridge_bg100">#FF131F26</color>
+    <color name="ridge_bg300">#FF1F313B</color>
+    <color name="ridge_brand">#FF59ECAA</color>
+    <color name="ridge_ink">#FFF5EFE4</color>
+    <color name="ridge_ink_muted">#FFB6C3CA</color>
+    <color name="ridge_ink_on_liquid">#FF0C161C</color>
 </resources>

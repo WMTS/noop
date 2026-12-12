@@ -21,8 +21,9 @@ object NapPrefs {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** Feature toggle (default OFF — opt-in, manual-first). */
-    fun enabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, false)
+    /** Feature toggle. SQ5-a (owner, 15 Nov 2026): on by default in Noop Ridge (v10 kept it opt-in); a choice the wearer
+     *  saved is kept. Still manual-first: a detected nap is only offered, and counts once accepted. */
+    fun enabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, com.noop.BuildConfig.RIDGE_SHELL)
 
     fun setEnabled(context: Context, on: Boolean) =
         prefs(context).edit().putBoolean(KEY_ENABLED, on).apply()

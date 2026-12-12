@@ -75,6 +75,15 @@ fun NoopLimitationsScreen() {
     }
 }
 
+/** B2 Hub5b: the table and its legend, hosted under the About NOOP tabs. */
+@Composable
+internal fun NoopLimitationsBody() {
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        LimitTableCard()
+        LegendCard()
+    }
+}
+
 @Composable
 private fun LimitTableCard() {
     NoopCard(padding = 20.dp) {

@@ -21,11 +21,13 @@ enum class AiProvider(
     val models: List<String>,
     val endpoint: String,
     val modelsEndpoint: String,
+    /** Sage's setup tiles (owner, 15 Nov 2026): true when the provider's API has a free tier (Gemini), false when a key
+     *  needs paid credits (OpenAI, Anthropic), null when it depends on the server (Custom). */
+    val freeTier: Boolean? = null,
 ) {
     OPENAI(
         displayName = "OpenAI",
-        // Fork (Rick): lists brought up to date Nov 2026 (OpenAI GPT-6.x, Claude 5.x). The live refresh still adds newer ones.
-        defaultModel = "gpt-6.2-sol",
+        defaultModel = "gpt-5-mini",
         // Pinned ids, not aliases: OpenAI has no stable per-tier "-latest" alias the way Gemini does
         // (#400), so this list is bumped by hand. The live /models refresh stays the authority for
         // anything released after this.
@@ -36,25 +38,36 @@ enum class AiProvider(
         // temperature. One extra round trip on the first message, not a per-model table to maintain.
         // Twin of the Swift `AIProvider.modelOptions`.
         models = listOf(
-            "gpt-6.2-sol",
-            "gpt-6.2-astra",
-            "gpt-6.1-terra",
-            "gpt-6-luna",
+            "gpt-5",
+            "gpt-5-mini",
+            "gpt-5-nano",
+            "gpt-4.1",
+            "gpt-4.1-mini",
+            "gpt-4.1-nano",
+            "gpt-4o",
+            "gpt-4o-mini",
+            "o3",
+            "o4-mini",
         ),
         endpoint = "https://api.openai.com/v1/chat/completions",
         modelsEndpoint = "https://api.openai.com/v1/models",
+        freeTier = false,
     ),
     ANTHROPIC(
         displayName = "Anthropic",
-        defaultModel = "claude-sonnet-5-5",
+        defaultModel = "claude-sonnet-4-6",
         models = listOf(
-            "claude-sonnet-5-5",
-            "claude-opus-5-5",
-            "claude-haiku-5-5",
-            "claude-fable-5-2",
+            "claude-opus-4-8",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5-20251001",
+            "claude-3-7-sonnet-latest",
+            "claude-3-5-sonnet-latest",
+            "claude-3-5-haiku-latest",
+            "claude-3-opus-latest",
         ),
         endpoint = "https://api.anthropic.com/v1/messages",
         modelsEndpoint = "https://api.anthropic.com/v1/models",
+        freeTier = false,
     ),
 
     /**
@@ -64,23 +77,27 @@ enum class AiProvider(
      * models URL; the per-call `/<model>:generateContent` suffix is appended in [AiCoach.callGemini]
      * (kept literal so the `:` is never percent-encoded).
      *
-     * VERSION-CHURN-FREE (#400): the default + curated list use Google's stable `-latest` ALIASES, which
-     * always resolve to the current stable model in each tier — so Gemini's rapid releases (2.5 → 3.x → …)
-     * never need a code bump here. The dropdown itself is already version-agnostic: [AiCoach.fetchModels]
-     * queries the live `/models` catalogue and [AiCoach.parseGeminiModels] keeps EVERY `gemini*` id, so a
-     * user with a key sees whatever concrete versions Google currently serves and can pin one. Same list +
-     * default as the Swift enum.
+     * The default is a PINNED id, not an alias (Ridge, 15 Nov 2026). The `-latest` aliases (#400) moved under the app:
+     * `gemini-flash-latest` came to resolve to gemini-3.8-flash, a thinking model that took 140–210 s to start a Sage-sized
+     * reply and ran into the read timeout, so Sage "didn't work". Measured the same day with a Sage-sized prompt:
+     * gemini-3.5-flash-lite 1.2 s to the first token, 3.1-flash-lite 23 s, 3.6-flash 31 s. The aliases stay in the list
+     * for anyone who wants them, and [AiCoach.fetchModels] still offers every `gemini*` id the key can use. The Swift
+     * enum is not changed (Ridge is Android-only).
      */
     GEMINI(
         displayName = "Google Gemini",
-        defaultModel = "gemini-flash-latest",
+        defaultModel = "gemini-3.5-flash-lite",
         models = listOf(
-            "gemini-pro-latest",
-            "gemini-flash-latest",
+            "gemini-3.5-flash-lite",
+            "gemini-3.6-flash",
+            "gemini-3.8-flash",
             "gemini-flash-lite-latest",
+            "gemini-flash-latest",
+            "gemini-pro-latest",
         ),
         endpoint = "https://generativelanguage.googleapis.com/v1beta/models",
         modelsEndpoint = "https://generativelanguage.googleapis.com/v1beta/models",
+        freeTier = true,
     ),
 
     /**
@@ -99,6 +116,9 @@ enum class AiProvider(
     );
 
     companion object {
+        /** Earlier Gemini defaults that are now too slow for Sage; a saved one is read as the current default. */
+        internal val RETIRED_GEMINI_DEFAULTS = setOf("gemini-flash-latest")
+
         /** Resolve a provider by its persisted [name], falling back to [OPENAI]. */
         fun fromName(name: String?): AiProvider =
             entries.firstOrNull { it.name == name } ?: OPENAI

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BatteryStd
@@ -47,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +67,19 @@ import com.noop.analytics.ClockFormat
  */
 @Composable
 fun AutomationsScreen(viewModel: AppViewModel) {
+    val openGroup = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    // The board opens Haptics first.
+    val hapticsTitle = uiString(R.string.haptics_section_title)
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (openGroup.value == null) openGroup.value = hapticsTitle }
+    androidx.compose.runtime.CompositionLocalProvider(LocalAutomationsOpen provides openGroup) {
+    // RS-2b: the page holds two groups, Automations and Alarms, both collapsed on every visit (plain remember, not saveable, so
+    // coming back from another page starts collapsed), so Alarms is one tap from the top instead of a long scroll.
+    var automationsExpanded by remember { mutableStateOf(false) }
+    var alarmsExpanded by remember { mutableStateOf(false) }
+    val napDetection by viewModel.napDetectionEnabled.collectAsStateWithLifecycle()
+    val strapAlarm by viewModel.smartAlarmEnabled.collectAsStateWithLifecycle()
+    val wakeWindow by viewModel.phoneAlarmEnabled.collectAsStateWithLifecycle()
+    val windDown by viewModel.windDownEnabled.collectAsStateWithLifecycle()
     val live by viewModel.live.collectAsStateWithLifecycle()
 
     // Double-tap action (parity since 4.2.8) — real + persisted via the ViewModel (NoopPrefs). The
@@ -118,13 +133,11 @@ fun AutomationsScreen(viewModel: AppViewModel) {
     // becomes one `item { }` in the same order. No standalone Spacers (the eager `spacedBy(20.dp)` is
     // reproduced by the LazyColumn), so spacing is byte-identical; only on-screen sections compose + get
     // accessibility-walked on scroll.
-    LazyScreenScaffold(
-        title = uiString(R.string.l10n_automations_screen_automations_82542d6d),
-        subtitle = "Make the strap do things: tap to act, walk away to lock, train by feel.",
-    ) {
+    // RS-2b: every automation section, drawn inside the Automations group box (rows, not cards of their own) on Ridge.
+    val automationSections: @Composable () -> Unit = {
         // #haptics (#1115): per-event in-session haptic toggles, default ON (opt-out) — turn off any cue you
         // find noisy; the feature keeps working, just without that wrist buzz.
-        item {
+        run {
         SettingsSection(
             icon = Icons.Filled.Vibration,
             title = uiString(R.string.haptics_section_title),
@@ -163,7 +176,7 @@ fun AutomationsScreen(viewModel: AppViewModel) {
         // Double-tap (parity since 4.2.8): a real, persisted action picker bound to the ViewModel, with a
         // Test action button. Mirrors AutomationsView.swift's Picker (Apple-applicable subset only; no
         // lockScreen / runShortcut on Android).
-        item {
+        run {
         SettingsSection(
             icon = Icons.Filled.TouchApp,
             title = uiString(R.string.l10n_automations_screen_double_tap_8d2f1646),
@@ -199,7 +212,7 @@ fun AutomationsScreen(viewModel: AppViewModel) {
         }
 
         // Haptic coaching.
-        item {
+        run {
         SettingsSection(
             icon = Icons.Filled.Bolt,
             title = uiString(R.string.l10n_automations_screen_haptic_coaching_e2fab286),
@@ -229,7 +242,7 @@ fun AutomationsScreen(viewModel: AppViewModel) {
         // every wake/alarm control lives in one place. Automations is just inputs-to-actions now.
 
         // Inactivity reminder (#419) — real + persisted via InactivityPrefs; opt-in, default OFF.
-        item {
+        run {
         SettingsSection(
             icon = Icons.Filled.Timer,
             title = uiString(R.string.l10n_automations_screen_inactivity_reminder_ca49b1ba),
@@ -249,7 +262,8 @@ fun AutomationsScreen(viewModel: AppViewModel) {
                 if (!notifMasterOn) {
                     RowDivider()
                     Text(
-                        uiString(R.string.l10n_automations_screen_notifications_are_off_so_this_can_b3dba7ee),
+                        uiString(R.string.l10n_automations_screen_notifications_are_off_so_this_can_b3dba7ee) +
+                            " Settings → Notifications to let it through.",
                         style = NoopType.footnote, color = Palette.statusWarning,
                     )
                 }
@@ -326,10 +340,9 @@ fun AutomationsScreen(viewModel: AppViewModel) {
         // On-device short-nap detection (PR #569 reimpl) — opt-in, default OFF. Detected on the offload
         // hook; a confident nap is offered as a review card you accept (it becomes a nap session) or
         // dismiss. NEVER auto-written.
-        item { NapDetectionSection(viewModel) }
 
         // Illness early-warning (real + persisted; opt-OUT — the watch has always run on Android).
-        item {
+        run {
         SettingsSection(
             icon = Icons.Filled.MonitorHeart,
             title = uiString(R.string.l10n_automations_screen_illness_early_warning_453ab477),
@@ -338,7 +351,7 @@ fun AutomationsScreen(viewModel: AppViewModel) {
         ) {
             ToggleRow(
                 label = uiString(R.string.l10n_automations_screen_watch_for_early_illness_signs_4c22e127),
-                help = "Needs at least 14 days of history. When two or more signals drift together you get a banner on Today and a notification, at most once a day.",
+                help = "Needs at least 14 days of history. When two or more signals drift together you get an Illness heads-up card on Today and a notification, at most once a day.",
                 checked = illnessWatch,
                 onChange = { viewModel.setIllnessWatchEnabled(it) },
             )
@@ -346,7 +359,7 @@ fun AutomationsScreen(viewModel: AppViewModel) {
         }
 
         // Battery alerts (real + persisted; opt-OUT, default ON — #368, thanks @ujix).
-        item {
+        run {
         SettingsSection(
             icon = Icons.Filled.BatteryStd,
             title = uiString(R.string.l10n_automations_screen_battery_alerts_f3679d60),
@@ -369,8 +382,91 @@ fun AutomationsScreen(viewModel: AppViewModel) {
             }
         }
         }
+        // Nap detection last, as the board orders it.
+        NapDetectionSection(viewModel)
+    }
+    LazyScreenScaffold(
+        // RS-2b: the page holds both groups, so on Ridge it carries the Hub row's name, "Automations & Alarms".
+        title = if (ridgeShell) hubTitleCase(stringResource(R.string.hub_automations_title)) else uiString(R.string.l10n_automations_screen_automations_82542d6d),
+        subtitle = "Make the strap do things: tap to act, walk away to lock, train by feel.",
+    ) {
+        if (ridgeShell) {
+            item(key = "group_automations") {
+                val on = listOf(
+                    breathingHaptic || intervalsHaptic || liveSessionHaptic || workoutHaptic,
+                    doubleTapAction != DoubleTapAction.NONE, zoneCoaching, inactivityEnabled, illnessWatch, batteryAlerts, napDetection,
+                )
+                AutomationsGroupBox(
+                    title = uiString(R.string.l10n_automations_screen_automations_82542d6d),
+                    summary = stringResource(R.string.auto_ridge_group_on, on.count { it }, on.size),
+                    expanded = automationsExpanded,
+                    onToggle = { automationsExpanded = !automationsExpanded },
+                ) { automationSections() }
+            }
+        } else {
+            item { Column(verticalArrangement = Arrangement.spacedBy(20.dp)) { automationSections() } }
+        }
+        // RS-2b: the Alarms page's cards inline under their own collapsed group (they were a link row at the foot of a long page).
+        if (ridgeShell) {
+            item(key = "group_alarms") {
+                val on = listOf(wakeWindow, strapAlarm, windDown)
+                AutomationsGroupBox(
+                    title = stringResource(R.string.nav_alarms),
+                    summary = stringResource(R.string.auto_ridge_alarms_sub) + " · " +
+                        stringResource(R.string.auto_ridge_group_on, on.count { it }, on.size),
+                    expanded = alarmsExpanded,
+                    onToggle = { alarmsExpanded = !alarmsExpanded },
+                ) { AlarmCards(viewModel) }
+            }
+        }
+    }
     }
 }
+
+/**
+ * RS-2b: a group on Automations & Alarms. One glass box: the title, what is on and a chevron, and, when open, the group's
+ * sections inside the same box as rows below a divider, so a section reads as part of the group and not as its equal.
+ */
+@Composable
+internal fun AutomationsGroupBox(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f)
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusLg)).clickable(onClick = onToggle)
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = RidgeType.titleSm, color = Ridge.ink)
+                    Text(summary, style = RidgeType.bodySm, color = Ridge.inkMuted)
+                }
+                Icon(
+                    com.noop.ui.ridge.RidgeIcons.chevronDown, contentDescription = null, tint = Ridge.inkMuted,
+                    modifier = Modifier.size(20.dp).rotate(rotation),
+                )
+            }
+            if (expanded) {
+                // Inside the box: one glass layer only (LocalNestedGlass), and each section is a flat row (LocalAutomationsNested).
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.noop.ui.ridge.LocalNestedGlass provides true,
+                    LocalAutomationsNested provides true,
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) { content() }
+                }
+            }
+        }
+    }
+}
+
+/** RS-2b: true inside an [AutomationsGroupBox]; a section there draws as a row with a divider above, not as its own card. */
+internal val LocalAutomationsNested = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 // MARK: - On-device nap detection (PR #569 reimpl under NoopApp)
 
@@ -533,6 +629,21 @@ private fun SettingsSection(
     active: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    if (ridgeShell) {
+        // B2 Hub5b (Automations.dc.html): an accordion group, one open at a time, "ON" under the title when anything inside is on.
+        val open = LocalAutomationsOpen.current
+        val nested = LocalAutomationsNested.current
+        com.noop.ui.ridge.RidgeAccordionCard(
+            eyebrow = if (nested) "" else stringResource(R.string.auto_ridge_eyebrow), title = title, icon = icon, nested = nested,
+            summary = if (active) stringResource(R.string.auto_ridge_on) else stringResource(R.string.auto_ridge_off),
+            controlledExpanded = open.value == title,
+            onToggle = { open.value = if (open.value == title) null else title },
+        ) {
+            Text(blurb, style = RidgeType.bodySm, color = Ridge.inkMuted)
+            content()
+        }
+        return
+    }
     NoopCard(padding = 20.dp, tint = Palette.accent) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -555,6 +666,9 @@ private fun SettingsSection(
         }
     }
 }
+
+/** B2 Hub5b: which Automations group is open (one at a time); the board opens Haptics first. */
+private val LocalAutomationsOpen = androidx.compose.runtime.compositionLocalOf { mutableStateOf<String?>(null) }
 
 /** A compact dropdown that mirrors the iOS double-tap Picker: a tappable label + chevron that opens a
  *  menu of [DoubleTapAction]s. Labels come from [DoubleTapAction.label] so both clients read the same. */

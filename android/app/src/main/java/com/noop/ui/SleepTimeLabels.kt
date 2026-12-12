@@ -42,6 +42,11 @@ internal fun clockLabel(latest: DailyMetric, session: SleepSession?, is24h: Bool
 internal fun sessionClockLabel(session: SleepSession, is24h: Boolean): String =
     clockLabelFor(session.effectiveStartTs, session.endTs, is24h) // EFFECTIVE onset so an edited bedtime shows (PR #395)
 
+/** The evening a night belongs to: its wake day minus one, in [zone] (#2199). The one rule the navigator and the Ridge
+ *  Sleep header name a night by. */
+internal fun nightOfWake(wakeTs: Long, zone: java.time.ZoneId): LocalDate =
+    Instant.ofEpochSecond(wakeTs).atZone(zone).toLocalDate().minusDays(1)
+
 /**
  * Same date · onset–wake line from explicit unix-second bounds (the #736 group-aligned bedtime).
  *
@@ -69,7 +74,7 @@ internal fun clockLabelFor(onsetTs: Long, wakeTs: Long, is24h: Boolean): String 
     // minusDays(1) on the zoned date, NOT wakeTs - 86_400: across a DST boundary the day is 23 or
     // 25 hours long and the arithmetic form lands on the wrong calendar date.
     val zone = TimeZone.getDefault().toZoneId()
-    val nightDay = Instant.ofEpochSecond(wakeTs).atZone(zone).toLocalDate().minusDays(1)
+    val nightDay = nightOfWake(wakeTs, zone)
     val nightDate = nightDay.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.US))
     return "$nightDate · ${timeFmt.format(onset)} - ${timeFmt.format(wake)}"
 }

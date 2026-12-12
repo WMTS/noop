@@ -23,6 +23,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -140,6 +143,7 @@ internal fun isIntakePastCutoff(intake: CaffeineIntake, bedtimeMinutes: Int): Bo
  */
 @Composable
 fun CaffeineLogCard() {
+    if (ridgeShell) { RidgeCaffeineCard(); return }
     val context = LocalContext.current
     var intakes by remember { mutableStateOf(loadCaffeineIntakes(context)) }
     var mgDraft by remember { mutableStateOf("") }
@@ -215,7 +219,9 @@ fun CaffeineLogCard() {
                         )
                     }
                     Text(
-                        uiString(R.string.l10n_caffeine_log_have_your_last_caffeine_by_about_16b09033, clockLabel(cutoffMinutes), clockLabel(bedtimeMinutes)),
+                        uiString(R.string.l10n_caffeine_log_have_your_last_caffeine_by_about_16b09033, clockLabel(cutoffMinutes)) +
+                            "by ${clockLabel(bedtimeMinutes)}. A rough guide from a typical 5 to 6 hour " +
+                            "half-life, not a rule.",
                         style = NoopType.footnote,
                         color = Palette.textTertiary,
                     )
@@ -400,3 +406,176 @@ private fun caffeineFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = Palette.surfaceInset,
     disabledContainerColor = Palette.surfaceInset,
 )
+
+
+// MARK: - Ridge caffeine card (B2 Hub2b)
+
+/** The board's five tiles: the label, a typical amount in mg (null for Custom) and the icon. */
+private data class CaffeineTile(val label: String, val mg: Int?, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+
+/**
+ * The board's Caffeine card (Journal.dc.html): the active amount at the top, five tiles that log a drink in one tap (the
+ * last opens a Custom amount dialog), the "had it" time, the drinks logged with their late warning, and the late-caffeine
+ * nudge. The amounts on the tiles are typical servings; the intake stores whichever amount was logged.
+ */
+@Composable
+private fun RidgeCaffeineCard() {
+    val context = LocalContext.current
+    var intakes by remember { mutableStateOf(loadCaffeineIntakes(context)) }
+    var hoursAgo by remember { mutableStateOf(0) }
+    var customOpen by remember { mutableStateOf(false) }
+    var customMg by remember { mutableStateOf(100) }
+    val nowSec = System.currentTimeMillis() / 1000L
+    val estimate = CaffeineActiveEstimate.compute(intakes, nowSec)
+    var cutoffEnabled by remember { mutableStateOf(NoopPrefs.caffeineCutoffEnabled(context)) }
+    var bedtimeMinutes by remember { mutableStateOf(NoopPrefs.caffeineBedtimeMinutes(context)) }
+    val cutoffMinutes = CaffeineDecay.cutoffMinutesSinceMidnight(bedtimeMinutes)
+    val tiles = listOf(
+        CaffeineTile(stringResource(R.string.jr_ridge_coffee), 95, com.noop.ui.ridge.RidgeIcons.coffee),
+        CaffeineTile(stringResource(R.string.jr_ridge_tea), 40, com.noop.ui.ridge.RidgeIcons.tea),
+        CaffeineTile(stringResource(R.string.jr_ridge_energy), 80, com.noop.ui.ridge.RidgeIcons.energyCan),
+        CaffeineTile(stringResource(R.string.jr_ridge_soda), 35, com.noop.ui.ridge.RidgeIcons.sodaCan),
+        CaffeineTile(stringResource(R.string.jr_ridge_custom), null, com.noop.ui.ridge.RidgeIcons.plus),
+    )
+    val logged = stringResource(R.string.jr_ridge_logged)
+    fun log(mg: Int) {
+        intakes = addCaffeineIntake(context, (System.currentTimeMillis() / 1000L) - hoursAgo * 3600L, mg.toString())
+        Toast.makeText(context, logged, Toast.LENGTH_SHORT).show()
+    }
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.jr_ridge_caffeine), style = RidgeType.titleSm.copy(fontSize = 22.sp, lineHeight = 26.sp), color = Ridge.ink, modifier = Modifier.weight(1f))
+                estimate.totalRemainingMg?.takeIf { estimate.hasActive }?.let {
+                    Text(stringResource(R.string.jr_ridge_active, it.roundToInt()), style = RidgeType.titleSm.copy(fontSize = 18.sp, lineHeight = 22.sp), color = Ridge.dataEnergy)
+                }
+            }
+            Text(uiString(R.string.l10n_caffeine_log_log_a_coffee_tea_or_energy_982bde5b), style = TRN_LEGEND.copy(lineHeight = 19.sp), color = Ridge.inkMuted)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                tiles.forEach { t ->
+                    val shape = RoundedCornerShape(22.dp)
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 104.dp)
+                            .clip(shape)
+                            .background(Ridge.glassFill)
+                            .border(1.dp, Ridge.glassStroke, shape)
+                            .clickable { if (t.mg == null) customOpen = true else log(t.mg) }
+                            .padding(vertical = 12.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        androidx.compose.material3.Icon(t.icon, contentDescription = null, tint = if (t.mg == null) Ridge.brand else Ridge.dataEnergy, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.height(6.dp))
+                        Text(t.label, style = TRN_LEGEND.copy(fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = Ridge.ink, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(t.mg?.let { stringResource(R.string.jr_ridge_mg, it) } ?: stringResource(R.string.jr_ridge_any), style = TRN_LEGEND.copy(fontSize = 10.sp), color = Ridge.inkSubtle, maxLines = 1)
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(uiString(R.string.l10n_caffeine_log_had_it_8576ac66), style = TRN_LEGEND, color = Ridge.inkMuted)
+                Spacer(Modifier.weight(1f))
+                for (h in intArrayOf(0, 1, 2, 3)) {
+                    val on = hoursAgo == h
+                    Text(
+                        if (h == 0) stringResource(R.string.jr_ridge_now) else stringResource(R.string.jr_ridge_h_ago, h),
+                        style = TRN_LEGEND.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                        color = if (on) Ridge.inkOnLiquid else Ridge.inkMuted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(Ridge.radiusPill))
+                            .background(if (on) Ridge.brand else Ridge.glassFill)
+                            .clickable { hoursAgo = h }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            if (!estimate.hasActive) {
+                Text(
+                    if (intakes.isEmpty()) "No caffeine logged. Log an intake to see an estimate."
+                    else "Estimated mostly cleared. Nothing logged is likely still active.",
+                    style = TRN_LEGEND, color = Ridge.inkSubtle,
+                )
+            } else {
+                Text(caffeineActiveDetail(estimate), style = TRN_LEGEND, color = Ridge.inkSubtle)
+            }
+            intakes.forEach { intake ->
+                val late = cutoffEnabled && isIntakePastCutoff(intake, bedtimeMinutes)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Ridge.glassStroke))
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(caffeineIntakeLabel(intake, context), style = RidgeType.body.copy(fontSize = 14.sp), color = Ridge.ink)
+                        if (late) Text(uiString(R.string.l10n_caffeine_log_after_your_clocklabel_cutoffminutes_cutoff_may_3c023900, clockLabel(cutoffMinutes)), style = TRN_LEGEND, color = Ridge.stateLow)
+                    }
+                    CaffeineRemoveButton { intakes = removeCaffeineIntake(context, intake.id) }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ridge.glassStroke))
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(uiString(R.string.l10n_caffeine_log_late_caffeine_nudge_6b2ff690), style = RidgeType.body.copy(fontSize = 15.sp), color = Ridge.ink)
+                    Text(
+                        if (cutoffEnabled) uiString(R.string.l10n_caffeine_log_have_your_last_caffeine_by_about_16b09033, clockLabel(cutoffMinutes)) + "by ${clockLabel(bedtimeMinutes)}."
+                        else uiString(R.string.l10n_caffeine_log_flag_drinks_late_enough_to_still_af311272),
+                        style = TRN_LEGEND, color = Ridge.inkMuted,
+                    )
+                }
+                Switch(
+                    checked = cutoffEnabled,
+                    onCheckedChange = { cutoffEnabled = it; NoopPrefs.setCaffeineCutoffEnabled(context, it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Ridge.bg000, checkedTrackColor = Ridge.brand,
+                        uncheckedThumbColor = Ridge.inkMuted, uncheckedTrackColor = Ridge.glassFillStrong, uncheckedBorderColor = Ridge.glassStroke,
+                    ),
+                    modifier = Modifier.semantics { contentDescription = uiString(R.string.l10n_caffeine_log_late_caffeine_nudge_6b2ff690) },
+                )
+            }
+            if (cutoffEnabled) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(uiString(R.string.l10n_caffeine_log_bedtime_e3cb8bd6), style = TRN_LEGEND, color = Ridge.inkMuted)
+                    Spacer(Modifier.weight(1f))
+                    TimeChip(
+                        minutes = bedtimeMinutes,
+                        accessibilityLabel = "Bedtime for the caffeine cutoff",
+                        onPicked = { bedtimeMinutes = it; NoopPrefs.setCaffeineBedtimeMinutes(context, it) },
+                    )
+                }
+            }
+        }
+    }
+    if (customOpen) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { customOpen = false }) {
+            val shape = RoundedCornerShape(28.dp)
+            Column(
+                Modifier.fillMaxWidth().clip(shape).background(Ridge.bg400).border(1.dp, Ridge.glassStroke, shape).padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(stringResource(R.string.jr_ridge_custom_title), style = RidgeType.titleSm.copy(fontSize = 24.sp, lineHeight = 28.sp), color = Ridge.ink)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    RidgeStepButton("−", stringResource(R.string.jr_ridge_less)) { customMg = (customMg - 5).coerceAtLeast(5) }
+                    Text(stringResource(R.string.jr_ridge_mg, customMg), style = RidgeType.titleSm.copy(fontSize = 34.sp, lineHeight = 38.sp), color = Ridge.ink)
+                    RidgeStepButton("+", stringResource(R.string.jr_ridge_more)) { customMg = (customMg + 5).coerceAtMost(600) }
+                }
+                Text(stringResource(R.string.jr_ridge_custom_range), style = TRN_LEGEND, color = Ridge.inkSubtle)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    com.noop.ui.ridge.RidgeButton(stringResource(R.string.jr_ridge_cancel), { customOpen = false }, modifier = Modifier.weight(1f), kind = com.noop.ui.ridge.RidgeButtonKind.Secondary)
+                    com.noop.ui.ridge.RidgeButton(stringResource(R.string.jr_ridge_log_btn), { log(customMg); customOpen = false }, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RidgeStepButton(glyph: String, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(Ridge.glassFill)
+            .border(1.dp, Ridge.glassStroke, androidx.compose.foundation.shape.CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Text(glyph, style = RidgeType.body.copy(fontSize = 22.sp), color = Ridge.ink) }
+}

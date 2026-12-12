@@ -42,12 +42,19 @@ enum class TodaySection(val raw: String, @StringRes val titleRes: Int) {
     companion object {
         fun fromRaw(raw: String?): TodaySection? = entries.firstOrNull { it.raw == raw }
 
-        /** The original, hard-coded section order — the default when the layout isn't customised. The
+        /** The default section order when the layout isn't customised: Main.dc.html's (B2-1b: Heart Rate above Activities;
+         *  a saved order keeps its own). Originally hard-coded with Activities first. The
          *  journal widget (#656) is last by default, where it was first added, above the data-sources card. */
         val defaultOrder: List<TodaySection> = listOf(
-            HERO, LIVE_SESSION, SYNTHESIS, KEY_METRICS, WORKOUTS, HEART_RATE, RECOVERY_VITALS, YOUR_CARDS,
+            HERO, LIVE_SESSION, SYNTHESIS, KEY_METRICS, HEART_RATE, WORKOUTS, RECOVERY_VITALS, YOUR_CARDS,
             MENSTRUAL_CYCLE, JOURNAL, ADDED_CARDS,
         )
+
+        /** Sections the Noop Ridge Today (phase 1) does not draw: Your cards, the journal widget and (R9b) Recovery
+         *  vitals, which the design removed from Today ("Recovery vitals removed from Today"; HRV, resting HR and
+         *  respiratory rate are Key Metrics tiles). They stay in the enum and in saved orders so a later phase can
+         *  bring them back where they were; the layout editor simply does not offer them. */
+        val notOnToday: Set<TodaySection> = setOf(YOUR_CARDS, JOURNAL, RECOVERY_VITALS)
     }
 }
 
@@ -70,9 +77,15 @@ object TodayLayoutPrefs {
         NoopPrefs.of(context).edit().putString(KEY_ORDER, encode(sections)).apply()
     }
 
-    /** The explicitly hidden sections in their editor order. Empty/unset means every section is visible. */
+    /** The explicitly hidden sections in their editor order. Unset (the layout editor never saved) means
+     *  [DEFAULT_HIDDEN]; a saved empty list means every section is visible. */
     fun hidden(context: Context): List<TodaySection> =
-        decodeHidden(NoopPrefs.of(context).getString(KEY_HIDDEN, null))
+        decodeHidden(NoopPrefs.of(context).getString(KEY_HIDDEN, null) ?: DEFAULT_HIDDEN)
+
+    /** Sections hidden until the wearer shows them in the layout editor. Since the glass Today redesign the
+     *  Start session entry starts hidden on Android; once the editor saves, its list is used as-is, so the
+     *  default never overrides a choice. Android-only: the Apple twin keeps every section visible. */
+    const val DEFAULT_HIDDEN = "liveSession"
 
     /** Persist the explicit reversible hidden list. */
     fun setHidden(context: Context, sections: List<TodaySection>) {

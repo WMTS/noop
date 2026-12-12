@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -28,8 +29,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -60,13 +59,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import android.content.Context
 import androidx.compose.ui.draw.drawBehind
@@ -82,7 +82,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -125,6 +124,71 @@ object CardAppearance {
     }
 }
 
+/** True inside a screen drawn in the glass style (the Today redesign, docs/assets/noop_UI_x2.png): every
+ *  [frostedCardSurface] beneath it paints the translucent graded glass fill and lit rim instead of the flat
+ *  raised card. A CompositionLocal so the Today screen opts its whole subtree in with no call-site changes,
+ *  and every other screen keeps the flat card. */
+val LocalGlassCards = staticCompositionLocalOf { false }
+
+/** True inside a Ridge accordion body (SQ9 S2): a card drawn there paints no surface of its own, so a settings card
+ *  folded into an accordion does not nest glass in glass (the design system allows one glass layer). */
+val LocalFlatCards = staticCompositionLocalOf { false }
+
+/** True inside the app shell's NavHost under the Ridge shell (SQ3-1): the shell no longer pads the status bar, so each
+ *  page's scaffold does, and its backdrop is drawn from the very top, behind the status bar. A page that draws no
+ *  scaffold applies [pageStatusBarPadding] itself. False everywhere else (dialogs, onboarding, v10), where nothing
+ *  changes. */
+internal val LocalPageOwnsStatusBar = staticCompositionLocalOf { false }
+
+/** The status-bar height a scaffold adds above its content when the page owns it (see [LocalPageOwnsStatusBar]). */
+@Composable
+internal fun pageStatusBarInset(): Dp =
+    if (LocalPageOwnsStatusBar.current) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+
+/** For a routed screen with no shared scaffold: clear the status bar when the page owns it. */
+@Composable
+internal fun Modifier.pageStatusBarPadding(): Modifier =
+    if (LocalPageOwnsStatusBar.current) this.statusBarsPadding() else this
+
+/** The fixed canvas beneath every page: Ridge navy (`bg-100`, where the page backdrop fades to) under the Ridge shell,
+ *  so a backdrop that moves away leaves navy and never a seam. v10's surface everywhere else. */
+internal val pageCanvas: Color
+    @Composable get() = if (ridgeShell) Ridge.bg100 else Palette.surfaceBase
+
+/** The glass card fill + lit rim, shared by [frostedCardSurface]'s glass branch and any surface that paints
+ *  itself (the Today hero). [op] is the "Card transparency" scale; [tint] adds the faint domain wash. */
+fun DrawScope.drawGlassSurface(cornerRadius: Dp, op: Float, tint: Color? = null, washStrength: Float = 1f) {
+    val radiusPx = cornerRadius.toPx()
+    val corner = androidx.compose.ui.geometry.CornerRadius(radiusPx, radiusPx)
+    // Noop Ridge glass (the only glass-style screen is the Ridge Today): the system's glass fill over the
+    // night ground, then the faint domain wash and the hairline below.
+    drawRoundRect(
+        color = Ridge.glassFill.copy(alpha = Ridge.glassFill.alpha * op),
+        cornerRadius = corner,
+    )
+    if (tint != null) {
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colorStops = arrayOf(
+                    0.0f to tint.copy(alpha = 0.08f * washStrength * op),
+                    0.6f to Color.Transparent,
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(size.width, size.height),
+            ),
+            cornerRadius = corner,
+        )
+    }
+    val stroke = 1.dp.toPx()
+    drawRoundRect(
+        color = Ridge.glassStroke.copy(alpha = Ridge.glassStroke.alpha * op),
+        topLeft = Offset(stroke / 2f, stroke / 2f),
+        size = Size(size.width - stroke, size.height - stroke),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radiusPx - stroke / 2f, radiusPx - stroke / 2f),
+        style = Stroke(width = stroke),
+    )
+}
+
 fun Modifier.frostedCardSurface(
     tint: Color? = null,
     cornerRadius: Dp = Metrics.cardRadius,
@@ -134,6 +198,16 @@ fun Modifier.frostedCardSurface(
     // opacity so cards fade toward the background. Reading the reactive value here makes the slider
     // live-preview. Content drawn above the surface is unaffected, so numbers/labels stay readable.
     val op = CardAppearance.opacity
+    if (LocalFlatCards.current) return@composed this
+    if (LocalGlassCards.current) {
+        return@composed this
+            .then(
+                if (Palette.isLight)
+                    Modifier.shadow(elevation = (6f * op).dp, shape = RoundedCornerShape(cornerRadius), clip = false)
+                else Modifier
+            )
+            .drawBehind { drawGlassSurface(cornerRadius, op, tint, washStrength) }
+    }
     this
         // Elevation idiom: DARK is flat (the hairline + hue carry the edge). LIGHT raises the white card
         // off the warm-paper canvas with a soft drop shadow — the hairline alone is too faint on paper.
@@ -279,18 +353,41 @@ fun SectionHeader(
     Column(
         modifier = modifier.fillMaxWidth(),
     ) {
+        // A glass-style screen (the Noop Ridge Today) draws the system's SectionHeader: a tracked eyebrow
+        // in subtle ink, the aside in muted ink, and the title in Playfair Display Bold. Every other screen
+        // keeps the house header.
+        val ridge = LocalGlassCards.current
         if (overline != null || trailing != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
             ) {
-                if (overline != null) Overline(overline, modifier = Modifier.weight(1f))
+                if (overline != null) {
+                    if (ridge) {
+                        Text(
+                            overline.uppercase(),
+                            style = RidgeType.eyebrow,
+                            color = Ridge.inkSubtle,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Overline(overline, modifier = Modifier.weight(1f))
+                    }
+                }
                 if (trailing != null) {
-                    Text(trailing, style = NoopType.footnote, color = Palette.textSecondary)
+                    if (ridge) {
+                        Text(trailing, style = RidgeType.bodySm, color = Ridge.inkMuted)
+                    } else {
+                        Text(trailing, style = NoopType.footnote, color = Palette.textSecondary)
+                    }
                 }
             }
         }
-        Text(title, style = NoopType.title2, color = Palette.textPrimary)
+        if (ridge) {
+            Text(title, style = RidgeType.titleLg, color = Ridge.ink, modifier = Modifier.padding(top = 4.dp))
+        } else {
+            Text(title, style = NoopType.title2, color = Palette.textPrimary)
+        }
     }
 }
 
@@ -649,7 +746,6 @@ fun <T> SegmentedPillControl(
     // control can teach that an option exists before it is usable, e.g. trend ranges that unlock as
     // history builds. Defaulted so every existing call site is untouched.
     enabled: (T) -> Boolean = { true },
-    accessibilityLabel: String? = null,
 ) {
     val outerShape = RoundedCornerShape(50)
     val scrollsForLargeText = adaptsToAvailableWidth && LocalDensity.current.fontScale > 1f
@@ -659,16 +755,17 @@ fun <T> SegmentedPillControl(
     // every side (container padding 4, pill horizontal padding only). The old compact pill inside a
     // taller row left more vertical margin than horizontal — it read as off-centre. Mirrors iOS's
     // SegmentedPillControl refresh (segment height 36, pill fills it for an even inset).
+    // R7c (B-03): on a glass page the control takes the Ridge pill look (`RidgeSegmentedPills`): a glass track,
+    // the selected segment in brand mint with ink-on-liquid text. Same size and behaviour.
+    val glass = LocalGlassCards.current
     Row(
         modifier = modifier
-            .selectableGroup()
-            .then(if (accessibilityLabel != null) Modifier.semantics { contentDescription = accessibilityLabel } else Modifier)
             .then(if (scrollsForLargeText) Modifier.horizontalScroll(rangeScrollState) else Modifier)
             .then(if (usesEqualWidth) Modifier.fillMaxWidth() else Modifier)
             .height(36.dp)
             .clip(outerShape)
-            .background(Palette.surfaceInset)
-            .border(1.dp, Palette.hairline, outerShape)
+            .background(if (glass) Ridge.glassFill else Palette.surfaceInset)
+            .border(1.dp, if (glass) Ridge.glassStroke else Palette.hairline, outerShape)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -681,7 +778,8 @@ fun <T> SegmentedPillControl(
             // chrome, not gold). Unselected stays clear with tertiary text; disabled dims further.
             val pillShape = RoundedCornerShape(50)
             val pillBg = if (selected) {
-                if (Palette.isLight) Modifier.background(Palette.accent, pillShape)
+                if (glass) Modifier.background(Ridge.brand, pillShape)
+                else if (Palette.isLight) Modifier.background(Palette.accent, pillShape)
                 else Modifier.background(Brush.linearGradient(*Palette.goldGradient.toTypedArray()), pillShape)
             } else {
                 Modifier
@@ -693,14 +791,7 @@ fun <T> SegmentedPillControl(
                     .fillMaxHeight()
                     .clip(pillShape)
                     .then(pillBg)
-                    .selectable(
-                        selected = selected,
-                        enabled = itemEnabled,
-                        role = Role.Tab,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onSelect(item) },
-                    )
+                    .then(if (itemEnabled) Modifier.clickableNoRipple { onSelect(item) } else Modifier)
                     .padding(horizontal = if (usesEqualWidth) Metrics.space4 else 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -710,6 +801,8 @@ fun <T> SegmentedPillControl(
                     maxLines = if (adaptsToAvailableWidth) 1 else Int.MAX_VALUE,
                     overflow = if (adaptsToAvailableWidth) TextOverflow.Ellipsis else TextOverflow.Clip,
                     color = when {
+                        selected && glass -> Ridge.inkOnLiquid
+                        glass && itemEnabled -> Ridge.inkMuted
                         selected && Palette.isLight -> androidx.compose.ui.graphics.Color.White
                         selected -> Palette.goldDeepText
                         !itemEnabled -> Palette.textTertiary.copy(alpha = 0.45f)
@@ -964,9 +1057,9 @@ fun BevelGauge(
 
 // MARK: - GlowRing — crisp WHOOP-style score ring (Compose parity with iOS StrandDesign.GlowRing, #23)
 //
-// A clean solid arc with round caps over a clearly-visible full-circle track and a bold centred number
-// that counts up from 0. Quality here is CRISPNESS, not blur: no bloom, no halo, matching the iOS
-// twin's Design Reset. The arc springs in from 12 o'clock and re-animates when the value changes (day nav).
+// A clean solid arc with round caps over a clearly-visible full-circle track, a bold centred number
+// that counts up from 0, and a tight low-alpha glow hugging the arc. The arc springs in from 12
+// o'clock and re-animates when the value changes (day nav). minSdk-safe (no RenderEffect blur).
 
 /**
  * The centre-number text style for a ring of the given [diameter] — the house numeral at `diameter * 0.36`,
@@ -987,7 +1080,6 @@ fun GlowRing(
     modifier: Modifier = Modifier,
     showsLabel: Boolean = true,
     format: (Double) -> String = { it.toInt().toString() },
-    targetRange: ClosedFloatingPointRange<Float>? = null,
 ) {
     val target = fraction.coerceIn(0f, 1f)
     val renderStill = rememberPoseStill()
@@ -1024,8 +1116,8 @@ fun GlowRing(
                 // PERF (#scroll-jank): the full-circle TRACK is static (it reads no animation state), but
                 // it shared one Canvas draw lambda with the fraction-driven arcs, so it was re-issued on
                 // every animation/scroll frame. Hoist the track into drawWithCache — keyed on the implicit
-                // size + the stroke + the track tone — so it rasterises ONCE and replays; only the crisp
-                // arc re-draws per frame (the drawBehind below). Pixel-identical: same circle geometry,
+                // size + the stroke + the track tone — so it rasterises ONCE and replays; only the glow +
+                // crisp arc re-draw per frame (the drawBehind below). Pixel-identical: same circle geometry,
                 // same round cap, same track-under-arc order.
                 .drawWithCache {
                     val stroke = lineWidth.toPx()
@@ -1051,48 +1143,21 @@ fun GlowRing(
                     val arcSize = Size(d - stroke, d - stroke)
                     val tl = Offset((size.width - d) / 2f + inset, (size.height - d) / 2f + inset)
                     val sweep = animFraction.coerceIn(0f, 1f) * 360f
-
-                    // Target range segment (gray) — the optimal zone. Drawn BEFORE the value arc so it's
-                    // visible even when effort is 0 (most useful in the morning). Sits on its own inset
-                    // track inside the value ring, so the value arc never overlaps it.
-                    if (targetRange != null) {
-                        // Inset the target arc so it sits on its own track inside the value ring, just inside
-                        // the track. The track spans radius ± 0.5 stroke; the target spans its own radius ± 0.3 stroke.
-                        // Insetting by 1.05 stroke places the target's outer edge just inside the track's inner edge,
-                        // accounting for the round caps.
-                        val targetInset = stroke * 1.05f
-                        val targetD = d - stroke - targetInset * 2f
-                        val targetArcSize = Size(targetD, targetD)
-                        val targetTl = Offset(
-                            tl.x + (arcSize.width - targetD) / 2f,
-                            tl.y + (arcSize.height - targetD) / 2f,
-                        )
-                        val startAngle = targetRange.start * 360f - 90f
-                        val sweepAngle = (targetRange.endInclusive - targetRange.start) * 360f
-                        drawArc(
-                            color = Palette.textTertiary.copy(alpha = 0.5f),
-                            startAngle = startAngle,
-                            sweepAngle = sweepAngle,
-                            useCenter = false,
-                            topLeft = targetTl,
-                            size = targetArcSize,
-                            style = Stroke(width = stroke * 0.6f, cap = StrokeCap.Round),
-                        )
-                    }
-
-                    // Only draw the arc when there's ACTUAL progress. A near-zero round-capped
+                    // Only draw the arc (+ its glow) when there's ACTUAL progress. A near-zero round-capped
                     // arc renders as a full visible dot at 12 o'clock on Android's Canvas (unlike iOS's
                     // sub-pixel `trim`), which read as the unwanted "dot" on empty / No-Data / Calibrating
                     // rings the maintainer flagged. Below the threshold we show just the clean full-circle
                     // track — exactly like the iOS GlowRing's empty state.
                     if (animFraction > 0.001f) {
-                        // NO glow (#2407). iOS dropped the ring's additive bloom in the Design Reset flat-mockup
-                        // pass; this twin kept a stand-in for it — a 1.5x-stroke arc at alpha 0.45 drawn under the
-                        // crisp one — and never followed. With no RenderEffect blur at minSdk 26 that stand-in has
-                        // HARD edges, so it spilled a quarter-stroke past the track on both sides and a quarter
-                        // past each round cap: on a saturated arc (the gold Charge hero) it read as a misaligned
-                        // double edge rather than a glow. Flat crisp arc only, exactly like iOS GlowRing.
-                        //
+                        // Tight glow — a wider, low-alpha arc under the crisp one (minSdk-safe, no RenderEffect).
+                        // Gated on the dark canvas only, mirroring iOS AdditiveBloom hiding on the light field
+                        // (on white it just smears the edge); the crisp arc carries the ring on its own there.
+                        if (!Palette.isLight) {
+                            drawArc(
+                                color = color.copy(alpha = 0.45f), startAngle = -90f, sweepAngle = sweep, useCenter = false,
+                                topLeft = tl, size = arcSize, style = Stroke(width = stroke * 1.5f, cap = StrokeCap.Round),
+                            )
+                        }
                         // The crisp, solid arc — from 12 o'clock clockwise.
                         drawArc(
                             color = color, startAngle = -90f, sweepAngle = sweep, useCenter = false,
@@ -1288,6 +1353,8 @@ fun ScreenScaffold(
     fullBleedBackground: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // R7c: a Ridge tool page with no backdrop of its own gets the Ridge page backdrop.
+    val topBackground = ridgeToolBackdropOr(topBackground)
     // The scrolling content column. Its OUTER modifier differs by path: with no topBackground it is the
     // original root Column (the caller's `modifier` + an opaque-canvas background — byte-for-byte the old
     // layout); with a topBackground the canvas + scene paint in the wrapping Box's background (below) and
@@ -1295,14 +1362,18 @@ fun ScreenScaffold(
     // two paths share one body.
     val columnModifier: Modifier =
         if (topBackground == null) {
-            modifier.fillMaxWidth().background(Palette.surfaceBase)
+            modifier.fillMaxWidth().background(pageCanvas)
         } else {
             Modifier.fillMaxWidth()
         }
+    val statusInset = pageStatusBarInset()
+    // The scroll state is hoisted so the backdrop can follow it 1:1 (SQ3-2).
+    val pageScroll = rememberScrollState()
+    val pageScrollPx: () -> Float = remember(pageScroll) { { pageScroll.value.toFloat() } }
     val column: @Composable () -> Unit = {
         Column(
             modifier = columnModifier
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(pageScroll)
                 // #1836: the bar's height is added to the CONTENT's bottom padding, not to the screen's
                 // layout. That distinction is the whole overlay: the screen reaches the bottom edge so its
                 // backdrop paints behind and around the glass, while the scrolling content still stops
@@ -1310,7 +1381,7 @@ fun ScreenScaffold(
                 .padding(
                     start = 28.dp,
                     end = 28.dp,
-                    top = topPadding,
+                    top = topPadding + statusInset,
                     bottom = 28.dp + BottomBarStyleStore.barHeightForContent(),
                 ),
             // #765: one shared inter-card spacing token (was a bare `20.dp`), so the eager + lazy scaffolds
@@ -1329,17 +1400,7 @@ fun ScreenScaffold(
                         leading()
                         Spacer(Modifier.width(12.dp))
                     }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (title != null) {
-                            Text(title, style = NoopType.title1, color = Palette.textPrimary)
-                        }
-                        if (subtitle != null) {
-                            Text(subtitle, style = NoopType.subhead, color = Palette.textSecondary)
-                        }
-                    }
+                    ScaffoldTitleBlock(title, subtitle, Modifier.weight(1f))
                     if (trailing != null) trailing()
                 }
             }
@@ -1359,7 +1420,7 @@ fun ScreenScaffold(
         // Pull the scene up by the status-bar inset (the Scaffold already pushed this content below the
         // bar), so the scene bleeds behind the status bar rather than starting under it.
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        Box(modifier = modifier.fillMaxSize().background(Palette.surfaceBase)) {
+        Box(modifier = modifier.fillMaxSize().background(pageCanvas)) {
             Box(
                 modifier = (
                     if (fullBleedBackground) {
@@ -1371,7 +1432,8 @@ fun ScreenScaffold(
                         Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
-                            .offset(y = -statusBarTop)
+                            // The page owns the status bar (SQ3-1): its bounds already reach the top.
+                            .offset(y = if (LocalPageOwnsStatusBar.current) 0.dp else -statusBarTop)
                     }
                     )
                     // PERF (#scroll-jank): promote the static scene backdrop to its OWN compositing layer so
@@ -1382,7 +1444,7 @@ fun ScreenScaffold(
                     // appearance-identical. Mirrors keeping the iOS scene as a static screen-level backdrop.
                     .graphicsLayer { },
             ) {
-                topBackground()
+                CompositionLocalProvider(LocalPageScrollPx provides pageScrollPx) { topBackground() }
             }
             column()
         }
@@ -1431,6 +1493,8 @@ fun LazyScreenScaffold(
     listState: LazyListState = rememberLazyListState(),
     content: LazyListScope.() -> Unit,
 ) {
+    // R7c: a Ridge tool page with no backdrop of its own gets the Ridge page backdrop.
+    val topBackground = ridgeToolBackdropOr(topBackground)
     // The header row: optional leading action, the title/subtitle, optional trailing action. Omitted
     // entirely when both title and subtitle are null (a screen supplying its own custom header). Matches
     // ScreenScaffold's header block so the eager + lazy scaffolds read identically.
@@ -1442,17 +1506,7 @@ fun LazyScreenScaffold(
                         leading()
                         Spacer(Modifier.width(12.dp))
                     }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (title != null) {
-                            Text(title, style = NoopType.title1, color = Palette.textPrimary)
-                        }
-                        if (subtitle != null) {
-                            Text(subtitle, style = NoopType.subhead, color = Palette.textSecondary)
-                        }
-                    }
+                    ScaffoldTitleBlock(title, subtitle, Modifier.weight(1f))
                     if (trailing != null) trailing()
                 }
             }
@@ -1466,15 +1520,23 @@ fun LazyScreenScaffold(
     // the gap above the first row, exactly like ScreenScaffold's `padding(top = topPadding)`).
     val listModifier: Modifier =
         if (topBackground == null) {
-            modifier.fillMaxWidth().background(Palette.surfaceBase)
+            modifier.fillMaxWidth().background(pageCanvas)
         } else {
             Modifier.fillMaxWidth()
         }
+    val statusInset = pageStatusBarInset()
+    // The backdrop follows the list's own scroll 1:1 (SQ3-2).
+    val pageScrollPx = rememberListScrollPx(listState, rowSpacing)
     val list: @Composable () -> Unit = {
         LazyColumn(
             modifier = listModifier,
             state = listState,
-            contentPadding = PaddingValues(start = 28.dp, top = topPadding, end = 28.dp, bottom = 28.dp),
+            // Clear the overlay bar as ScreenScaffold does (#1836): without it the last rows of every lazy page sat
+            // under the floating bar and could not be scrolled clear (found in R7a on the Hub's last rows).
+            contentPadding = PaddingValues(
+                start = 28.dp, top = topPadding + statusInset, end = 28.dp,
+                bottom = 28.dp + BottomBarStyleStore.barHeightForContent(),
+            ),
             // #765: the shared inter-card spacing token by default (Today/Explore + the eager screens share
             // one uniform card rhythm); a caller may pass a tighter [rowSpacing] (the liquid Today does, for
             // the iOS-compact section rhythm).
@@ -1496,7 +1558,7 @@ fun LazyScreenScaffold(
         // compositing layer (an empty graphicsLayer {}) so the scene rasterises once and replays as a
         // texture on every scroll frame instead of being re-issued under the scrolling rows.
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        Box(modifier = modifier.fillMaxSize().background(Palette.surfaceBase)) {
+        Box(modifier = modifier.fillMaxSize().background(pageCanvas)) {
             Box(
                 modifier = (
                     if (fullBleedBackground) {
@@ -1504,12 +1566,14 @@ fun LazyScreenScaffold(
                         // bar already), so the transparent rows scroll OVER a full-height sky.
                         Modifier.fillMaxSize()
                     } else {
-                        // Default: a top-anchored band bled up behind the status bar.
-                        Modifier.fillMaxWidth().align(Alignment.TopCenter).offset(y = -statusBarTop)
+                        // Default: a top-anchored band bled up behind the status bar (the page owns it under
+                        // the Ridge shell, SQ3-1, so no offset is needed).
+                        Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                            .offset(y = if (LocalPageOwnsStatusBar.current) 0.dp else -statusBarTop)
                     }
                     ).graphicsLayer { },
             ) {
-                topBackground()
+                CompositionLocalProvider(LocalPageScrollPx provides pageScrollPx) { topBackground() }
             }
             list()
         }
@@ -1528,18 +1592,13 @@ fun StepperField(
     accessibility: String,
     unit: String? = null,
     valueColor: Color = Palette.textPrimary,
-    // False when another source owns the value (e.g. weight synced from Health Connect): the value
-    // still reads, dimmed, and the buttons stop responding.
-    enabled: Boolean = true,
     onMinus: () -> Unit,
     onPlus: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .semantics { contentDescription = accessibility }
-            .alpha(if (enabled) 1f else Palette.disabledOpacity),
+        modifier = Modifier.semantics { contentDescription = accessibility },
     ) {
         Text(
             value,
@@ -1550,20 +1609,20 @@ fun StepperField(
         if (unit != null) {
             Text(unit, style = NoopType.caption, color = Palette.textTertiary)
         }
-        StepperButton(symbol = "−", onClick = onMinus, label = uiString(R.string.l10n_components_decrease_accessibility_df5f1511, accessibility), enabled = enabled)
-        StepperButton(symbol = "+", onClick = onPlus, label = uiString(R.string.l10n_components_increase_accessibility_0949c0e9, accessibility), enabled = enabled)
+        StepperButton(symbol = "−", onClick = onMinus, label = uiString(R.string.l10n_components_decrease_accessibility_df5f1511, accessibility))
+        StepperButton(symbol = "+", onClick = onPlus, label = uiString(R.string.l10n_components_increase_accessibility_0949c0e9, accessibility))
     }
 }
 
 @Composable
-fun StepperButton(symbol: String, onClick: () -> Unit, label: String, enabled: Boolean = true) {
+fun StepperButton(symbol: String, onClick: () -> Unit, label: String) {
     Box(
         modifier = Modifier
             .size(30.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(Palette.surfaceInset)
             .border(1.dp, Palette.hairline, RoundedCornerShape(8.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

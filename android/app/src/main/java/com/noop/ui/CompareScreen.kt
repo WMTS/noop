@@ -31,7 +31,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -216,7 +221,7 @@ private object CompareCatalog {
         "spo2" -> { d -> d.spo2Pct }
         "skin_temp" -> { d -> d.skinTempDevC }
         "sleep_total_min" -> { d -> d.totalSleepMin }
-        "sleep_efficiency" -> { d -> d.efficiency }
+        "sleep_efficiency" -> { d -> efficiencyPercent(d.efficiency) }
         "sleep_deep_min" -> { d -> d.deepMin }
         "sleep_rem_min" -> { d -> d.remMin }
         "sleep_light_min" -> { d -> d.lightMin }
@@ -293,6 +298,9 @@ private object ComparePrefs {
 /** Distinct, high-legibility categorical series colors (avoid the recovery/strain ramps). */
 private val seriesPalette: List<Color> =
     listOf(Palette.accent, Palette.metricCyan, Palette.metricPurple, Palette.metricAmber)
+
+/** The board's four series colours (Insights.dc.html): lilac, gold, green and pink, so no two lines read alike. */
+private val ridgeSeriesPalette: List<Color> get() = listOf(Ridge.dataHrv, Ridge.charge, Ridge.brand, Ridge.dataHeart)
 
 /**
  * One selected metric, resolved over the active window: its descriptor, the windowed
@@ -391,7 +399,7 @@ private object CorrelationEngine {
  * correlations. Faithful port of CompareView.swift onto the locked Compose components.
  */
 @Composable
-fun CompareScreen(vm: AppViewModel) {
+fun CompareScreen(vm: AppViewModel, ridgeHeader: (@Composable () -> Unit)? = null) {
     val days by vm.recentDays.collectAsStateWithLifecycle()
 
     // Liquid finish (pilot pattern): the time-of-day sky settles behind the top of the screen, gated on the
@@ -402,6 +410,8 @@ fun CompareScreen(vm: AppViewModel) {
 
     val maxSelection = 4
     val minSelection = 2
+    val ridge = ridgeHeader != null
+    val palette = if (ridge) ridgeSeriesPalette else seriesPalette
 
     var range by remember { mutableStateOf(ComparePrefs.readRange(context)) }
     // Ordered selection (max 4). Drives both the legend order and color mapping.
@@ -457,7 +467,7 @@ fun CompareScreen(vm: AppViewModel) {
         val rows = slice(full, effectiveRange(full))
         CompareSeries(
             metric = metric,
-            color = seriesPalette[idx % seriesPalette.size],
+            color = palette[idx % palette.size],
             rows = rows,
         )
     }
@@ -474,9 +484,12 @@ fun CompareScreen(vm: AppViewModel) {
         if (anyWidened) "$base · sparse widened" else base
     }
 
+    // R7b-1 (G-02): under the Ridge shell this screen is one mode of the Insights page: the shared header, Ridge
+    // glass cards, the page backdrop.
+    CompositionLocalProvider(LocalGlassCards provides (ridgeHeader != null)) {
     LazyScreenScaffold(
-        title = uiString(R.string.l10n_compare_screen_compare_8d105cf4),
-        subtitle = "Overlay signals, draw conclusions.",
+        title = if (ridgeHeader != null) null else uiString(R.string.l10n_compare_screen_compare_8d105cf4),
+        subtitle = if (ridgeHeader != null) null else "Overlay signals, draw conclusions.",
         // Liquid sky backdrop (LiquidScreenSky.kt) in the scaffold's topBackground slot, gated on the
         // day-cycle preference — the same pilot plumbing the liquid Today uses.
         topBackground = screenBackdropSlot(showDayCycleBackground, skyBehindCards),
@@ -484,6 +497,56 @@ fun CompareScreen(vm: AppViewModel) {
         // down (Today / Trends / Sleep / metric-detail parity - same two prefs, same two behaviours).
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {
+        ridgeHeader?.let { h -> item { h() } }
+
+        if (ridge) {
+            // B2 Hub2a: the board's Compare (Insights.dc.html): removable chips and a dashed add chip, one range row,
+            // the overlay card, then one compact card per pair.
+            item { com.noop.ui.ridge.RidgeEyebrow(uiString(R.string.compare_ridge_eyebrow)) }
+            item {
+                RidgeCompareChips(
+                    chips = selected.mapIndexed { i, m -> Triple(m.id, m.title, palette[i % palette.size]) },
+                    atMax = selected.size >= maxSelection,
+                    onRemove = { id -> selected.removeAll { it.id == id }; ComparePrefs.writeSelection(context, selected) },
+                    addMenu = { trigger ->
+                        AddMetricMenu(
+                            selectedCount = selected.size,
+                            maxSelection = maxSelection,
+                            isSelected = { m -> selected.any { it.id == m.id } },
+                            onToggle = { m ->
+                                val existing = selected.firstOrNull { it.id == m.id }
+                                if (existing != null) selected.remove(existing)
+                                else if (selected.size < maxSelection) selected.add(m)
+                                ComparePrefs.writeSelection(context, selected)
+                            },
+                            trigger = trigger,
+                        )
+                    },
+                )
+            }
+            item {
+                Box(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    com.noop.ui.ridge.RidgeSegmentedPills(
+                        items = CompareRange.entries.toList(), selected = range,
+                        onSelect = { range = it; ComparePrefs.writeRange(context, it) },
+                        label = { it.label }, fill = false,
+                    )
+                }
+            }
+            if (selected.size < minSelection) {
+                item { RidgeCompareNote(uiString(R.string.compare_ridge_needs_two)) }
+            } else {
+                val nonEmpty = activeSeries.filter { it.rows.isNotEmpty() }
+                if (nonEmpty.isEmpty()) {
+                    item { RidgeCompareNote(if (loadedOnce) uiString(R.string.compare_ridge_needs_history) else uiString(R.string.compare_ridge_reading)) }
+                } else {
+                    item { RidgeOverlayCard(nonEmpty, range, anyWidened) }
+                    val pairs = computePairResults(activeSeries)
+                    pairs.take(3).forEach { p -> item { RidgePairCard(p) } }
+                }
+            }
+            return@LazyScreenScaffold
+        }
 
         // ── Metric picker section (chips + range control)
         item {
@@ -544,7 +607,7 @@ fun CompareScreen(vm: AppViewModel) {
                             metrics = selected.toList(),
                             colorFor = { m ->
                                 val i = selected.indexOfFirst { it.id == m.id }
-                                if (i < 0) Palette.textSecondary else seriesPalette[i % seriesPalette.size]
+                                if (i < 0) Palette.textSecondary else palette[i % palette.size]
                             },
                             onRemove = { m ->
                                 selected.removeAll { it.id == m.id }
@@ -580,6 +643,7 @@ fun CompareScreen(vm: AppViewModel) {
                 item { CorrelationSection(activeSeries, range) }
             }
         }
+    }
     }
 }
 
@@ -624,13 +688,15 @@ private fun AddMetricMenu(
     maxSelection: Int,
     isSelected: (CompareMetric) -> Boolean,
     onToggle: (CompareMetric) -> Unit,
+    /** Ridge: draws its own trigger given the open action and whether the list is full. */
+    trigger: (@Composable (open: () -> Unit, full: Boolean) -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val atMax = selectedCount >= maxSelection
     val tint = if (atMax) Palette.textTertiary else Palette.accent
 
     Box {
-        Row(
+        if (trigger != null) trigger({ expanded = true }, atMax) else Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .clickableNoRippleLocal(enabled = !atMax) { expanded = true }
@@ -1207,7 +1273,8 @@ private fun Legend(series: List<CompareSeries>) {
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    uiString(R.string.l10n_compare_screen_s_metric_format_s_realmin_unitsystem_0da2a1f2, s.metric.format(s.realMin, unitSystem, tempUnit), s.metric.format(s.realMax, unitSystem, tempUnit)),
+                    uiString(R.string.l10n_compare_screen_s_metric_format_s_realmin_unitsystem_0da2a1f2, s.metric.format(s.realMin, unitSystem, tempUnit)) +
+                        s.metric.format(s.realMax, unitSystem, tempUnit),
                     style = NoopType.captionNumber,
                     color = Palette.textSecondary,
                 )
@@ -1402,4 +1469,101 @@ private fun Modifier.clickableNoRippleLocal(enabled: Boolean, onClick: () -> Uni
             onClick = onClick,
         ),
     )
+}
+
+
+// MARK: - Ridge Compare (B2 Hub2a)
+
+/** The removable colour chips and the dashed "+ Add metric" chip (which reads "Max 4" and fades when full). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun RidgeCompareChips(
+    chips: List<Triple<String, String, Color>>,
+    atMax: Boolean,
+    onRemove: (String) -> Unit,
+    addMenu: @Composable (@Composable (open: () -> Unit, full: Boolean) -> Unit) -> Unit,
+) {
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        chips.forEach { (id, title, color) ->
+            val shape = RoundedCornerShape(Ridge.radiusPill)
+            Row(
+                Modifier
+                    .height(34.dp)
+                    .clip(shape)
+                    .background(Ridge.glassFill)
+                    .border(1.dp, color.copy(alpha = 0.53f), shape)
+                    .clickable { onRemove(id) }
+                    .padding(start = 12.dp, end = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                Text(title, style = TRN_LEGEND.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), color = Ridge.ink, maxLines = 1)
+                Icon(Icons.Filled.Close, contentDescription = uiString(R.string.l10n_compare_screen_remove_title_ddb5361c, title), tint = Ridge.inkMuted, modifier = Modifier.size(14.dp))
+            }
+        }
+        addMenu { open, full ->
+            val shape = RoundedCornerShape(Ridge.radiusPill)
+            Box(
+                Modifier
+                    .height(34.dp)
+                    .clip(shape)
+                    .border(1.dp, Ridge.brand.copy(alpha = if (full) 0.2f else 0.5f), shape)
+                    .clickable(enabled = !full, onClick = open)
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(if (full) R.string.compare_ridge_max else R.string.compare_ridge_add),
+                    style = TRN_LEGEND.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    color = Ridge.brand.copy(alpha = if (full) 0.45f else 1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RidgeCompareNote(text: String) {
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(24.dp)) {
+        Text(text, style = RidgeType.bodySm, color = Ridge.inkMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** "The last month / Normalised overlay · N series", the chart, and nothing else: the chips above are the legend. */
+@Composable
+private fun RidgeOverlayCard(series: List<CompareSeries>, range: CompareRange, anyWidened: Boolean) {
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    com.noop.ui.ridge.RidgeEyebrow(range.phrase)
+                    Text(stringResource(R.string.compare_ridge_overlay), style = RidgeType.titleSm, color = Ridge.ink, modifier = Modifier.semantics { heading() })
+                }
+                Text(stringResource(R.string.compare_ridge_series, series.size), style = TRN_LEGEND, color = Ridge.inkMuted)
+            }
+            OverlayChart(series = series, modifier = Modifier.fillMaxWidth().height(150.dp))
+            if (anyWidened) Text(stringResource(R.string.compare_ridge_widened, range.phrase), style = TRN_LEGEND, color = Ridge.stateLow)
+        }
+    }
+}
+
+/** One pair: "A ↔ B", the plain-language line, and r in the serif (green positive, orange negative). */
+@Composable
+private fun RidgePairCard(p: PairResult) {
+    val c = if (p.r >= 0) Ridge.brand else Ridge.stateLow
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), radius = Ridge.radiusMd, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(uiString(R.string.l10n_compare_screen_p_a_metric_title_p_b_06c36e56, p.a.metric.title, p.b.metric.title), style = RidgeType.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp), color = Ridge.ink)
+                Text(
+                    uiString(R.string.l10n_compare_screen_p_n_overlapping_days_strengthword_p_8a8f56c7, p.n, strengthWord(p.r), directionWord(p.r)).replace("  ", " "),
+                    style = TRN_LEGEND, color = Ridge.inkMuted,
+                )
+            }
+            Text(stringResource(R.string.compare_ridge_r, signedR(p.r)), style = RidgeType.titleSm.copy(fontSize = 18.sp, lineHeight = 22.sp), color = c)
+        }
+    }
 }

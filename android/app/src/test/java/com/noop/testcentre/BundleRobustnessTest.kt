@@ -105,7 +105,7 @@ class BundleRobustnessTest {
 
     @Test fun rawSerialLeakFails() {
         val entries = listOf(
-            "report.txt" to "connected to WHOOP 4C1594026 ok".toByteArray(),
+            "report.txt" to "connected to WHOOP 4C0000000 ok".toByteArray(),
             "meta.json" to "{}".toByteArray(),
         )
         val r = BundleRobustness.verify(entries, expectScreenshot = false, crashWasCaptured = false)

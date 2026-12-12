@@ -136,8 +136,15 @@ object AiKeyStore {
      * even if it isn't in the curated [AiProvider.models] list.
      */
     fun readModel(ctx: Context, provider: AiProvider): String =
-        prefs(ctx).getString(modelKey(provider), null)?.takeIf { it.isNotBlank() }
-            ?: provider.defaultModel
+        resolvedModel(provider, prefs(ctx).getString(modelKey(provider), null))
+
+    /** The model to use for [provider] given what was [stored]: the stored one, else the default. A stored retired Gemini
+     *  default (Ridge, 15 Nov 2026: `gemini-flash-latest` now resolves to a model too slow for Sage) reads as today's
+     *  default, so phones that never chose a model get the fast one. Pure, unit-tested. */
+    internal fun resolvedModel(provider: AiProvider, stored: String?): String {
+        val model = stored?.takeIf { it.isNotBlank() } ?: return provider.defaultModel
+        return if (provider == AiProvider.GEMINI && model in AiProvider.RETIRED_GEMINI_DEFAULTS) provider.defaultModel else model
+    }
 
     /** Persist the data-access consent flag. */
     fun saveConsent(ctx: Context, consent: Boolean) {

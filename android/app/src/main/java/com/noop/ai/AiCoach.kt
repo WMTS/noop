@@ -44,6 +44,9 @@ import kotlin.math.roundToInt
  */
 class AiCoach(
     private val repo: WhoopRepository,
+    /** The HTTP client every provider call goes through. Production uses [defaultHttpClient]; the R10c mock-server test
+     *  passes one with short timeouts so the timeout path can be exercised in seconds. */
+    private val http: OkHttpClient = defaultHttpClient(),
     /** #1304/#512: resolves the ACTIVE strap id. A lambda (not a plain `String`) so it is read at
      *  call time rather than frozen when `AiCoach` is constructed — the app's active id resolves lazily
      *  at startup, and the coach may be built first. The strap-telemetry reads below
@@ -67,12 +70,6 @@ class AiCoach(
     /** The source id native (in-app) journal answers are stored under (matches the UI's
      *  JOURNAL_DEVICE_ID); used for the opt-in on-device-signals context only. */
     private val journalDeviceId = "noop-journal"
-
-    private val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
 
     /**
      * Send the conversation to [provider] using [model] and return the assistant reply text.
@@ -100,7 +97,7 @@ class AiCoach(
         // key saved for one provider is never Bearer-sent to another provider's (or a Custom) endpoint.
         val key = AiKeyStore.read(ctx, provider)
         if (key == null && provider != AiProvider.CUSTOM) {
-            throw Exception("No API key set. Add your ${provider.displayName} key to use the coach.")
+            throw Exception("No API key set. Add your ${provider.displayName} key to use Sage.")
         }
         if (provider == AiProvider.CUSTOM) {
             require(customBaseUrl.isNotBlank()) { "Set your server URL first." }
@@ -110,34 +107,8 @@ class AiCoach(
         require(history.isNotEmpty()) { "Ask a question first." }
         require(history.last().role == "user") { "The last message must be your question." }
 
-        // Include the user's data ONLY with explicit consent; otherwise a note, never their numbers.
-        val groundedFull = if (consent) {
-            // Merged read, NOT raw days(): a live-strap user's scores live under "my-whoop-noop"
-            // and a raw read misses them, the coach then claimed it had no data. (#124)
-            val days = runCatching { repo.daysMerged(activeStrapId()) }.getOrDefault(emptyList())
-            // Derived stress: a single Baevsky Stress Index summary line over TODAY's R-R, read the
-            // same way StressScreen does (repo.rrIntervals over the local day) and gated UNDER this same
-            // `consent` block as the HRV/RHR summary, a derived number, never raw R-R egress. Absent
-            // when there aren't enough clean beats yet. Best-effort; never blocks the send.
-            val stress = runCatching { stressLineToday() }.getOrNull()
-            // v5: a SECOND opt-in (on top of `consent`) may append a SUMMARY-ONLY line of the user's
-            // strongest on-device patterns + Lab Book markers. Summary text only, no raw rows, no
-            // per-day series, so the anonymity / no-raw-egress posture holds. Best-effort; never blocks.
-            val signals = if (includeSignals) runCatching { buildSignalsContext() }.getOrNull() else null
-            // #2033: per-session workout detail, so the coach can tell a run from a lift. Best-effort
-            // like the blocks around it; a read that throws leaves the day table standing rather than
-            // failing the send. Matches where Swift appends it in `buildFullContext`.
-            val workouts = runCatching { recentWorkoutsBlock(ctx) }.getOrNull()
-            val full = buildString {
-                append(buildContext(days))
-                if (!workouts.isNullOrBlank()) append("\n\n").append(workouts)
-                if (!stress.isNullOrBlank()) append("\n\n").append(stress)
-                if (!signals.isNullOrBlank()) append("\n\n").append(signals)
-            }
-            injectContext(history, full)
-        } else {
-            injectContext(history, NO_CONSENT_NOTE)
-        }
+        // I-03 (R10a): the one place the grounding text is built, so the "what Sage sends" preview shows exactly this.
+        val groundedFull = injectContext(history, groundingContext(ctx, consent, includeSignals))
 
         // Resolve the system prompt fresh (user override or the built-in default) so an edit in the
         // Coach settings takes effect on this very send.
@@ -192,7 +163,7 @@ class AiCoach(
     ): Unit = withContext(Dispatchers.IO) {
         val key = AiKeyStore.read(ctx, provider)
         if (key == null && provider != AiProvider.CUSTOM) {
-            throw Exception("No API key set. Add your ${provider.displayName} key to use the coach.")
+            throw Exception("No API key set. Add your ${provider.displayName} key to use Sage.")
         }
         if (provider == AiProvider.CUSTOM) {
             require(customBaseUrl.isNotBlank()) { "Set your server URL first." }
@@ -202,24 +173,8 @@ class AiCoach(
         require(history.isNotEmpty()) { "Ask a question first." }
         require(history.last().role == "user") { "The last message must be your question." }
 
-        val groundedFull = if (consent) {
-            val days = runCatching { repo.daysMerged(activeStrapId()) }.getOrDefault(emptyList())
-            val stress = runCatching { stressLineToday() }.getOrNull()
-            val signals = if (includeSignals) runCatching { buildSignalsContext() }.getOrNull() else null
-            // #2033: per-session workout detail, so the coach can tell a run from a lift. Best-effort
-            // like the blocks around it; a read that throws leaves the day table standing rather than
-            // failing the send. Matches where Swift appends it in `buildFullContext`.
-            val workouts = runCatching { recentWorkoutsBlock(ctx) }.getOrNull()
-            val full = buildString {
-                append(buildContext(days))
-                if (!workouts.isNullOrBlank()) append("\n\n").append(workouts)
-                if (!stress.isNullOrBlank()) append("\n\n").append(stress)
-                if (!signals.isNullOrBlank()) append("\n\n").append(signals)
-            }
-            injectContext(history, full)
-        } else {
-            injectContext(history, NO_CONSENT_NOTE)
-        }
+        // I-03 (R10a): the one place the grounding text is built, so the "what Sage sends" preview shows exactly this.
+        val groundedFull = injectContext(history, groundingContext(ctx, consent, includeSignals))
 
         val systemPrompt = resolveSystemPrompt(ctx)
         val grounded = trimmedHistory(groundedFull, MAX_HISTORY_TURNS)
@@ -395,6 +350,36 @@ class AiCoach(
     // ---------------------------------------------------------------------------------------
 
     /**
+     * I-03 (R10a): the text sent with each question, built in one place so the send paths and the "what Sage sends" preview
+     * cannot disagree. Only with [consent]: the recent daily table ([buildContext]), per-session workouts (#2033), today's
+     * derived stress line, and with [includeSignals] the summary of on-device patterns and Lab Book markers (S0-1).
+     * Without consent, [NO_CONSENT_NOTE] instead of any number. Raw heart-rate data is never part of it.
+     */
+    suspend fun groundingContext(ctx: Context, consent: Boolean, includeSignals: Boolean): String {
+        if (!consent) return NO_CONSENT_NOTE
+        // Merged read, NOT raw days(): a live-strap user's scores live under "my-whoop-noop"
+        // and a raw read misses them, the coach then claimed it had no data. (#124)
+        val days = runCatching { repo.daysMerged(activeStrapId()) }.getOrDefault(emptyList())
+        // Derived stress: a single Baevsky Stress Index summary line over TODAY's R-R, read the
+        // same way StressScreen does (repo.rrIntervals over the local day): a derived number, never raw
+        // R-R egress. Absent when there aren't enough clean beats yet. Best-effort; never blocks the send.
+        val stress = runCatching { stressLineToday() }.getOrNull()
+        // v5: a SECOND opt-in (on top of `consent`) may append a SUMMARY-ONLY line of the user's
+        // strongest on-device patterns + Lab Book markers. Summary text only, no raw rows, no
+        // per-day series, so the anonymity / no-raw-egress posture holds. Best-effort; never blocks.
+        val signals = if (includeSignals) runCatching { buildSignalsContext() }.getOrNull() else null
+        // #2033: per-session workout detail, so Sage can tell a run from a lift. Best-effort like the
+        // blocks around it; a read that throws leaves the day table standing rather than failing the send.
+        val workouts = runCatching { recentWorkoutsBlock(ctx) }.getOrNull()
+        return buildString {
+            append(buildContext(days))
+            if (!workouts.isNullOrBlank()) append("\n\n").append(workouts)
+            if (!stress.isNullOrBlank()) append("\n\n").append(stress)
+            if (!signals.isNullOrBlank()) append("\n\n").append(signals)
+        }
+    }
+
+    /**
      * Compact plain-text summary of the user's recent data: the last ~14 days of
      * charge / effort / rest-hours / HRV / resting-HR (where present), 30-day averages,
      * and a recent-workouts line derived from logged exercise counts and effort.
@@ -435,7 +420,8 @@ class AiCoach(
             val light = d.lightMin?.let { fmt1(it / 60.0) + "h" } ?: "-"
             val eff = effPctOrDash(d.efficiency)
             sb.append(
-                "  ${d.day}: charge $recovery, effort $strain, rest $sleepH, " +
+                // R10a: "asleep", not "rest": Rest is a 0–100 score; these are hours asleep (as Intelligence's #59).
+                "  ${d.day}: charge $recovery, effort $strain, asleep $sleepH, " +
                     "deep $deep, REM $rem, light $light, eff $eff, HRV $hrv, RHR $rhr\n"
             )
         }
@@ -444,7 +430,7 @@ class AiCoach(
         sb.append("\n30-day averages (over ${last30.size} days):\n")
         sb.append("  charge ${avgInt(last30) { it.recovery }}%, ")
         sb.append("effort ${avg1(last30) { it.strain }}, ")
-        sb.append("rest ${avg1(last30) { d -> d.totalSleepMin?.div(60.0) }}h, ")
+        sb.append("asleep ${avg1(last30) { d -> d.totalSleepMin?.div(60.0) }}h, ")
         sb.append("HRV ${avgInt(last30) { it.avgHrv }}ms, ")
         sb.append("RHR ${avgInt(last30) { d -> d.restingHr?.toDouble() }}bpm\n")
         // Additional vitals when present (#124, the coach used to see only recovery/strain/sleep/HRV/RHR).
@@ -953,21 +939,31 @@ class AiCoach(
         messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
         for (m in history) messages.put(JSONObject().put("role", m.role).put("content", m.text))
 
-        val body = JSONObject()
-            .put("model", model)
-            .put("messages", messages)
-            .put("temperature", 0.6)
-            .put("max_tokens", 4096)
-            .put("stream", true)
-            .toString()
-
-        val builder = Request.Builder().url(url).addHeader("Content-Type", "application/json")
-            .post(body.toRequestBody(JSON))
-        when (provider) {
-            AiProvider.CUSTOM -> applyCustomAuthHeader(builder, key, customAuthHeader)
-            else -> if (!key.isNullOrBlank()) builder.addHeader("Authorization", "Bearer $key")
+        // Ridge (15 Nov 2026): the same modern-params retry the non-streaming path has. The GPT-5 family and the reasoning
+        // tiers reject `temperature` and `max_tokens`, so the stream Sage uses failed on its first reply with a 400; it now
+        // retries once with `max_completion_tokens` and no temperature.
+        fun request(modernParams: Boolean): Request {
+            val body = JSONObject()
+                .put("model", model)
+                .put("messages", messages)
+                .put("stream", true)
+            if (modernParams) {
+                body.put("max_completion_tokens", 4096)
+            } else {
+                body.put("temperature", 0.6).put("max_tokens", 4096)
+            }
+            val builder = Request.Builder().url(url).addHeader("Content-Type", "application/json")
+                .post(body.toString().toRequestBody(JSON))
+            when (provider) {
+                AiProvider.CUSTOM -> applyCustomAuthHeader(builder, key, customAuthHeader)
+                else -> if (!key.isNullOrBlank()) builder.addHeader("Authorization", "Bearer $key")
+            }
+            return builder.build()
         }
-        executeStreaming(builder.build(), provider, onDelta) { payload -> SseDeltas.openAiDelta(payload) }
+        executeStreaming(
+            request(modernParams = false), provider, onDelta,
+            retryOn400 = { text -> if (shouldRetryOpenAiModernParams(text)) request(modernParams = true) else null },
+        ) { payload -> SseDeltas.openAiDelta(payload) }
     }
 
     /** Stream an Anthropic chat. Same body as [callAnthropic], with `stream: true`. SSE parsed
@@ -1043,10 +1039,22 @@ class AiCoach(
         request: Request,
         provider: AiProvider,
         onDelta: (String) -> Unit,
+        // A 400 whose body this accepts is sent once more as the request it returns (the OpenAI modern-params retry).
+        retryOn400: ((String) -> Request?)? = null,
         extractDelta: (String) -> String?,
     ) {
         try {
-            http.newCall(request).execute().use { resp ->
+            var call = http.newCall(request)
+            var resp = call.execute()
+            if (resp.code == 400 && retryOn400 != null) {
+                val text = resp.body?.string().orEmpty()
+                resp.close()
+                val retry = retryOn400(text)
+                if (retry == null) throw httpError(provider, 400, text)
+                call = http.newCall(retry)
+                resp = call.execute()
+            }
+            resp.use { resp ->
                 if (resp.code !in 200..299) {
                     val body = resp.body?.string().orEmpty()
                     throw httpError(provider, resp.code, body)
@@ -1061,7 +1069,7 @@ class AiCoach(
                 }
             }
         } catch (e: java.net.UnknownHostException) {
-            throw Exception("No internet connection. The coach needs a connection to reach the provider.")
+            throw Exception("No internet connection. Sage needs a connection to reach the provider.")
         } catch (e: java.net.SocketTimeoutException) {
             throw Exception("The request timed out. Please check your connection and try again.")
         } catch (e: javax.net.ssl.SSLException) {
@@ -1090,7 +1098,7 @@ class AiCoach(
                 return resp.code to text
             }
         } catch (e: java.net.UnknownHostException) {
-            throw Exception("No internet connection. The coach needs a connection to reach the provider.")
+            throw Exception("No internet connection. Sage needs a connection to reach the provider.")
         } catch (e: java.net.SocketTimeoutException) {
             throw Exception("The request timed out. Please check your connection and try again.")
         } catch (e: javax.net.ssl.SSLException) {
@@ -1117,10 +1125,14 @@ class AiCoach(
      *  on its text would break the moment the copy is localized, which is every locale but English.
      *  The status-to-type decision itself lives in [isKeyRejection], where a test can pin it. */
     private fun httpError(provider: AiProvider, code: Int, body: String): Exception {
-        val detail = extractApiErrorMessage(body)
+        // I-05 (R10a): a provider's error text can echo the key (OpenAI's 401 names a masked key; a gateway may
+        // echo it whole), and this message is shown on screen. Key-shaped tokens are cut out before it is.
+        val detail = extractApiErrorMessage(body)?.let { redactSecrets(it) }
         val base = when (code) {
             401, 403 -> "Your ${provider.displayName} API key was rejected. Check the key and try again."
             429 -> "${provider.displayName} rate limit reached (or quota exhausted). Wait a moment and retry."
+            // Gemini answers "This model is currently experiencing high demand" with a 503 (seen 15 Nov 2026).
+            503 -> "${provider.displayName} is busy right now. Try again in a moment, or choose a lighter model in Sage settings."
             in 500..599 -> "${provider.displayName} had a server error (HTTP $code). Please try again shortly."
             400 -> "The request was rejected by ${provider.displayName} (HTTP 400)."
             else -> "${provider.displayName} returned an error (HTTP $code)."
@@ -1193,6 +1205,14 @@ class AiCoach(
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
+        /** The production client: 20 s to connect, 150 s to read, 30 s to write. The read timeout is also the wait for a
+         *  streamed reply's first token, and a thinking model can take over a minute to start (Ridge, 15 Nov 2026). */
+        internal fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(150, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+
         /**
          * Whether an HTTP status means the stored key itself was turned away, as opposed to the
          * provider being busy, broken, or asked for something it does not have.
@@ -1224,6 +1244,32 @@ class AiCoach(
         }
 
         /**
+         * I-05 (R10a): [text] with anything key-shaped replaced by "[key hidden]": [key] itself when given, and the
+         * provider key formats (OpenAI / Anthropic `sk-…`, Google `AIza…`, bearer tokens, a masked `sk-…****abcd`,
+         * `api_key=…`). Applied to provider error text before it is shown, so a key never reaches the screen, a
+         * screenshot, a copied message or a bug report. Pure, tested.
+         */
+        internal fun redactSecrets(text: String, key: String? = null): String {
+            var out = text
+            if (!key.isNullOrBlank() && key.length >= 6) out = out.replace(key, KEY_HIDDEN)
+            for (pattern in SECRET_PATTERNS) out = pattern.replace(out) { m ->
+                // Keep a named header's label ("x-api-key: ") and hide only its value.
+                if (m.groupValues.size > 2 && m.groupValues[1].isNotEmpty()) m.groupValues[1] + m.groupValues[2] + KEY_HIDDEN
+                else KEY_HIDDEN
+            }
+            return out
+        }
+
+        private const val KEY_HIDDEN = "[key hidden]"
+
+        private val SECRET_PATTERNS = listOf(
+            Regex("\\bsk-[A-Za-z0-9_*\\-]{6,}"),
+            Regex("\\bAIza[0-9A-Za-z_\\-]{10,}"),
+            Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=\\-]{8,}"),
+            Regex("(?i)\\b(api[_-]?key|x-api-key|x-goog-api-key)([\"':=\\s]+)[A-Za-z0-9._\\-]{8,}"),
+        )
+
+        /**
          * The user-facing message for a 200 response whose assistant content is empty (#1074). Some
          * OpenAI-compatible servers (e.g. a hand-set model the provider doesn't offer) return the real
          * error INSIDE a 200 body rather than as a 4xx; surface that here instead of a blanket "empty
@@ -1236,7 +1282,7 @@ class AiCoach(
                 JSONObject(body).optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
             }.getOrNull()
             return if (providerError != null) {
-                "The provider returned an error: $providerError"
+                "The provider returned an error: ${redactSecrets(providerError)}"
             } else {
                 "The provider returned an empty reply. If you set a custom model by hand, check that " +
                     "the model name is one the provider actually offers."
@@ -1373,7 +1419,7 @@ class AiCoach(
         const val DEFAULT_SYSTEM_PROMPT =
             "You are an elite, supportive recovery and performance coach with a real training " +
                 "methodology. You may be given a summary of the user's own wearable data (charge " +
-                "0-100, effort 0-100, rest/sleep and its deep/REM/light breakdown, sleep " +
+                "0-100, effort 0-100, hours asleep and its deep/REM/light breakdown, sleep " +
                 "efficiency, HRV, resting heart rate) and recent workouts. " +
                 "Charge is the daily recovery/readiness score; effort is the day's cardiovascular " +
                 "load. Coach using autoregulation: charge 67-100 = green light to build/push, " +
@@ -1392,7 +1438,7 @@ class AiCoach(
         /** Used in place of the metrics context when the user has not granted data access. */
         const val NO_CONSENT_NOTE =
             "NOTE: The user has not granted access to their biometric data. Coach generally and " +
-                "encourage them to enable \"Let the coach use my data\" for tailored guidance."
+                "encourage them to enable \"Let Sage use my data\" for tailored guidance."
 
         /**
          * K5: the brief instruction shared by [generateBrief] (headless, scheduled) — byte-identical to

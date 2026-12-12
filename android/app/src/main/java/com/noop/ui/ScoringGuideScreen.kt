@@ -1,6 +1,9 @@
 package com.noop.ui
 
 import com.noop.R
+import com.noop.ui.ridge.RidgeSheetPage
+import com.noop.metrics.MetricId
+import com.noop.metrics.V10MetricRegistry
 import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import android.content.Context
@@ -109,9 +112,21 @@ enum class ScoreSection {
             REST -> 0.88
         }
 
-    /** The number shown inside the sample gauge (the 0–100 score the fraction maps to). */
+    /** The registry metric this section explains (R1b, J-01): its definition supplies the guide's scale. */
+    val metricId: MetricId
+        get() = when (this) {
+            CHARGE -> MetricId.CHARGE
+            EFFORT -> MetricId.EFFORT
+            REST -> MetricId.REST
+        }
+
+    /** The score's full scale from the registry definition ("each from 0 to 100"), which the sample gauge spans. */
+    val scaleMax: Double
+        get() = V10MetricRegistry.DEFINITIONS.getValue(metricId).scaleMax ?: 100.0
+
+    /** The number shown inside the sample gauge (the score the fraction maps to on [scaleMax]). */
     val sampleNumber: String
-        get() = "${(sampleFraction * 100).roundToInt()}"
+        get() = "${(sampleFraction * scaleMax).roundToInt()}"
 }
 
 /**
@@ -143,6 +158,7 @@ object ScoringGuidePrefs {
 fun ScoringGuideScreen(
     onClose: () -> Unit,
     initialSection: ScoreSection? = null,
+    vm: AppViewModel? = null,
 ) {
     val scroll = rememberScrollState()
     // Section → its Y offset within the scroll column, captured as each card lays out, so the
@@ -167,6 +183,22 @@ fun ScoringGuideScreen(
         if (highlighted == section) highlighted = null
     }
 
+    if (ridgeShell) {
+        RidgeSheetPage(
+            eyebrow = stringResource(R.string.nav_hub),
+            // One name everywhere: the Hub entry and the board say "How your numbers work" (BS-x2-4 item 22).
+            title = stringResource(R.string.hub_scoring_title),
+            subtitle = stringResource(R.string.hub_scoring_sub),
+            backDescription = uiString(R.string.l10n_scoring_guide_screen_close_bbfa773e),
+            onClose = onClose,
+            scroll = scroll,
+            modifier = Modifier.onGloballyPositioned {
+                if (viewportTop == null) viewportTop = it.positionInRoot().y.toInt()
+            },
+        ) { RidgeScoringGuideContent(initialSection, vm) }
+        return
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = Palette.surfaceBase) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Design Reset: a FLAT opaque WHOOP-grey title surface — no scenic hero, no bloom, no
@@ -187,39 +219,46 @@ fun ScoringGuideScreen(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(Metrics.sectionGap),
             ) {
-                IntroCard()
-                ScoreCard(
-                    section = ScoreSection.CHARGE,
-                    headlineRes = R.string.scoring_guide_charge_headline,
-                    bodyRes = R.string.scoring_guide_charge_body,
-                    vsWhoopRes = R.string.scoring_guide_charge_vs_whoop,
-                    highlighted = highlighted == ScoreSection.CHARGE,
-                    onPositioned = { if (ScoreSection.CHARGE !in anchors) anchors[ScoreSection.CHARGE] = it },
-                )
-                ScoreCard(
-                    section = ScoreSection.EFFORT,
-                    headlineRes = R.string.scoring_guide_effort_headline,
-                    bodyRes = R.string.scoring_guide_effort_body,
-                    vsWhoopRes = R.string.scoring_guide_effort_vs_whoop,
-                    highlighted = highlighted == ScoreSection.EFFORT,
-                    onPositioned = { if (ScoreSection.EFFORT !in anchors) anchors[ScoreSection.EFFORT] = it },
-                )
-                ScoreCard(
-                    section = ScoreSection.REST,
-                    headlineRes = R.string.scoring_guide_rest_headline,
-                    bodyRes = R.string.scoring_guide_rest_body,
-                    vsWhoopRes = R.string.scoring_guide_rest_vs_whoop,
-                    highlighted = highlighted == ScoreSection.REST,
-                    onPositioned = { if (ScoreSection.REST !in anchors) anchors[ScoreSection.REST] = it },
-                )
-                ConfidenceCard()
-                FooterNote()
+                ScoringGuideCards(anchors, highlighted)
             }
 
             Hairline()
             Footer(onClose = onClose)
         }
     }
+}
+
+
+/** The page's cards, shared by the v10 dialog and the Ridge page. */
+@Composable
+private fun ScoringGuideCards(anchors: MutableMap<ScoreSection, Int>, highlighted: ScoreSection?) {
+    IntroCard()
+    ScoreCard(
+        section = ScoreSection.CHARGE,
+        headlineRes = R.string.scoring_guide_charge_headline,
+        bodyRes = R.string.scoring_guide_charge_body,
+        vsWhoopRes = R.string.scoring_guide_charge_vs_whoop,
+        highlighted = highlighted == ScoreSection.CHARGE,
+        onPositioned = { if (ScoreSection.CHARGE !in anchors) anchors[ScoreSection.CHARGE] = it },
+    )
+    ScoreCard(
+        section = ScoreSection.EFFORT,
+        headlineRes = R.string.scoring_guide_effort_headline,
+        bodyRes = R.string.scoring_guide_effort_body,
+        vsWhoopRes = R.string.scoring_guide_effort_vs_whoop,
+        highlighted = highlighted == ScoreSection.EFFORT,
+        onPositioned = { if (ScoreSection.EFFORT !in anchors) anchors[ScoreSection.EFFORT] = it },
+    )
+    ScoreCard(
+        section = ScoreSection.REST,
+        headlineRes = R.string.scoring_guide_rest_headline,
+        bodyRes = R.string.scoring_guide_rest_body,
+        vsWhoopRes = R.string.scoring_guide_rest_vs_whoop,
+        highlighted = highlighted == ScoreSection.REST,
+        onPositioned = { if (ScoreSection.REST !in anchors) anchors[ScoreSection.REST] = it },
+    )
+    ConfidenceCard()
+    FooterNote()
 }
 
 // MARK: - Header ("How your scores work" + "Charge · Effort · Rest" + close X)
@@ -387,7 +426,7 @@ private fun SampleRing(section: ScoreSection) {
     ) {
         GlowRing(
             fraction = section.sampleFraction.toFloat(),
-            value = section.sampleFraction * 100.0,
+            value = section.sampleFraction * section.scaleMax,
             color = section.accent,
             diameter = 76.dp,
             lineWidth = 8.dp,

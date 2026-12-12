@@ -27,13 +27,17 @@ class TodayWorkoutTapTest {
 
     private fun todayScreenKt() = File(repoRoot(), "android/app/src/main/java/com/noop/ui/TodayScreen.kt").readText()
 
+    /** The workouts feed section, split out of TodayScreen.kt in R3a (C-01). */
+    private fun todayWorkoutsKt() =
+        File(repoRoot(), "android/app/src/main/java/com/noop/ui/TodayWorkoutsSources.kt").readText()
+
     /**
      * The section body, from its declaration to the start of the next top-level composable, with `//`
      * comments removed. Stripping matters: this file's comments NAME the very symbols asserted on, so a
      * raw substring search matches the prose describing the code rather than the code.
      */
     private fun workoutsSectionBody(source: String): String {
-        val start = source.indexOf("private fun TodayWorkoutsSection(")
+        val start = source.indexOf("fun TodayWorkoutsSection(")
         assertTrue("TodayWorkoutsSection not found", start > 0)
         val next = source.indexOf("\n@Composable", start)
         val body = source.substring(start, if (next > start) next else source.length)
@@ -42,7 +46,7 @@ class TodayWorkoutTapTest {
 
     @Test
     fun tilesAreClickableAndReportTheTappedRow() {
-        val body = workoutsSectionBody(todayScreenKt())
+        val body = workoutsSectionBody(todayWorkoutsKt())
         assertTrue("the feed tiles must be clickable", body.contains(".clickable("))
         assertTrue("a tap must report the row it was on", body.contains("onSelect(workout)"))
         assertTrue(
@@ -60,7 +64,7 @@ class TodayWorkoutTapTest {
         )
         assertFalse(
             "hosting the sheet inside the section loses it when the LazyColumn disposes that item",
-            workoutsSectionBody(source).contains("WorkoutDetailSheet("),
+            workoutsSectionBody(todayWorkoutsKt()).contains("WorkoutDetailSheet("),
         )
     }
 

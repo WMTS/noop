@@ -54,6 +54,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.noop.ui.ridge.RidgeEyebrow
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.border
 
 // MARK: - Updates inbox
 //
@@ -408,6 +413,7 @@ private fun kindIcon(kind: UpdateKind): ImageVector = when (kind) {
     UpdateKind.STRAP_ALERT -> Icons.Outlined.Warning
     // Distinct from WHATS_NEW's sparkle on purpose: this is something you have NOT got yet.
     UpdateKind.NEW_VERSION -> Icons.Outlined.Download
+    UpdateKind.WEIGHT_CHECK -> Icons.Outlined.Warning
 }
 
 /** A per-kind tint drawn from the domain palette so each row reads in its own colour world.
@@ -418,6 +424,7 @@ private fun kindTint(kind: UpdateKind): Color = when (kind) {
     UpdateKind.READING -> Palette.restColor
     UpdateKind.STRAP_ALERT -> Palette.statusWarning
     UpdateKind.NEW_VERSION -> Palette.accent
+    UpdateKind.WEIGHT_CHECK -> Palette.statusWarning
 }
 
 /** Tapping a row marks it read, then routes if it carries a deep link (else just stays open). */
@@ -446,4 +453,176 @@ private fun handleRestore(
     item.restorePayload?.let { onRestore(it) }
     store.remove(item.id)
     onClose()
+}
+
+/**
+ * SQ8b (B2): the Updates inbox as the Hub prototype's notifications panel (More.dc.html), for a [com.noop.ui.ridge.RidgeSheet].
+ * Presentation only: the same items, sections (New, then Earlier), swipe to mark read, tap to route, restore, Clear all and
+ * Mark all read as [UpdatesInboxScreen]. "Notifications" in the serif with the unread line under it; glass cards with an
+ * icon tile, a serif title, the body, the time ago and a mint dot while unread.
+ */
+@Composable
+internal fun RidgeUpdatesPanel(
+    store: UpdateStore,
+    onClose: () -> Unit,
+    onDeepLink: (String) -> Unit,
+    onRestore: (String) -> Unit,
+) {
+    val sorted = store.sortedItems
+    val unread = sorted.filter { !it.read }
+    val read = sorted.filter { it.read }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(R.string.notif_title), style = RidgeType.titleLg.copy(fontSize = 32.sp, lineHeight = 36.sp), color = Ridge.ink)
+            Text(
+                when {
+                    store.items.isEmpty() -> stringResource(R.string.notif_nothing)
+                    store.unreadCount == 0 -> stringResource(R.string.notif_all_read)
+                    else -> androidx.compose.ui.res.pluralStringResource(R.plurals.notif_unread_count, store.unreadCount, store.unreadCount)
+                },
+                style = RidgeType.body.copy(fontSize = 16.sp, lineHeight = 22.sp),
+                color = Ridge.inkMuted,
+            )
+        }
+        if (store.items.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 36.dp, horizontal = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Outlined.Done, contentDescription = null, tint = Ridge.brand, modifier = Modifier.size(34.dp))
+                Text(
+                    uiString(R.string.l10n_updates_inbox_screen_you_re_all_caught_up_3d39c469),
+                    style = RidgeType.body.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    color = Ridge.ink,
+                )
+                Text(
+                    uiString(R.string.l10n_updates_inbox_screen_new_release_notes_and_fresh_data_1632c576),
+                    style = RidgeType.body.copy(fontSize = 14.sp, lineHeight = 20.sp), color = Ridge.inkMuted,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+            return@Column
+        }
+        listOf(
+            uiString(R.string.l10n_updates_inbox_screen_new_6403f2b7) to unread,
+            uiString(R.string.l10n_updates_inbox_screen_earlier_13f7aee7) to read,
+        ).filter { it.second.isNotEmpty() }.forEach { (label, items) ->
+            RidgeEyebrow(label, modifier = Modifier.padding(top = 4.dp))
+            items.forEach { item ->
+                key(item.id) {
+                    val tap = { handleTap(item, store, onDeepLink, onClose) }
+                    val restore = { handleRestore(item, store, onRestore, onClose) }
+                    if (item.read) {
+                        RidgeUpdateCard(item, tap, restore)
+                    } else {
+                        RidgeSwipeToRead(onSwipeRead = { store.markRead(item.id) }) { RidgeUpdateCard(item, tap, restore) }
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable { store.clearAll() }.padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_ridge_trash), contentDescription = null, tint = Ridge.ink, modifier = Modifier.size(22.dp))
+                Text(uiString(R.string.l10n_updates_inbox_screen_clear_all_c043160a), style = RidgeType.body.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = Ridge.ink)
+            }
+            Spacer(Modifier.weight(1f))
+            val canMark = store.unreadCount > 0
+            Row(
+                Modifier
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(if (canMark) Ridge.brand else Ridge.glassFillStrong)
+                    .clickable(enabled = canMark) { store.markAllRead() }
+                    .padding(horizontal = 26.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val ink = if (canMark) Ridge.markAllReadInk else Ridge.inkSubtle
+                Icon(Icons.Outlined.Done, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+                Text(uiString(R.string.l10n_updates_inbox_screen_mark_all_read_8958e22c), style = RidgeType.body.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = ink)
+            }
+        }
+    }
+}
+
+/** One notification card (More.dc.html): 22 dp glass, a 44 dp icon tile, title, body, time ago, the unread dot. */
+@Composable
+private fun RidgeUpdateCard(item: UpdateItem, onTap: () -> Unit, onRestore: () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Ridge.notifCardTop, Ridge.notifCardBottom)))
+            .border(1.dp, Ridge.notifCardStroke, shape)
+            .clickable(onClick = onTap)
+            .padding(16.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Ridge.notifIconTile),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(kindIcon(item.kind), contentDescription = null, tint = Ridge.brand, modifier = Modifier.size(22.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(item.title, style = RidgeType.titleLg.copy(fontSize = 17.sp, lineHeight = 22.sp), color = Ridge.ink)
+                Text(item.message, style = RidgeType.body.copy(fontSize = 14.sp, lineHeight = 20.sp), color = Ridge.ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(relativeAgo(item.date / 1000L), style = RidgeType.body.copy(fontSize = 13.sp, lineHeight = 18.sp), color = Ridge.inkMuted)
+            }
+            if (!item.read) {
+                Box(
+                    Modifier
+                        .padding(top = 6.dp)
+                        .size(10.dp)
+                        .drawBehind {
+                            drawCircle(
+                                androidx.compose.ui.graphics.Brush.radialGradient(
+                                    0.5f to Ridge.notifDotGlow, 1f to Color.Transparent, center = center, radius = size.minDimension * 1.3f,
+                                ),
+                                radius = size.minDimension * 1.3f,
+                            )
+                        }
+                        .clip(CircleShape)
+                        .background(Ridge.brand),
+                )
+            }
+        }
+        if (item.kind == UpdateKind.DISMISSED_CARD) {
+            TextButton(onClick = onRestore) {
+                Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = null, tint = Ridge.brand, modifier = Modifier.size(Metrics.iconSmall))
+                Spacer(Modifier.width(6.dp))
+                Text(uiString(R.string.l10n_updates_inbox_screen_restore_to_today_77c7c8e5), style = RidgeType.bodySm, color = Ridge.brand)
+            }
+        }
+    }
+}
+
+/** Swipe either way to mark an unread card read, as the inbox did; the card springs back. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RidgeSwipeToRead(onSwipeRead: () -> Unit, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value != SwipeToDismissBoxValue.Settled) onSwipeRead()
+            false
+        },
+    )
+    SwipeToDismissBox(
+        state = state,
+        modifier = Modifier.clip(RoundedCornerShape(22.dp)),
+        backgroundContent = {
+            Box(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp))
+                    .background(if (state.dismissDirection == SwipeToDismissBoxValue.Settled) Color.Transparent else Ridge.brand),
+            )
+        },
+    ) { content() }
 }

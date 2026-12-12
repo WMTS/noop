@@ -2,8 +2,6 @@ package com.noop.ui
 
 import com.noop.R
 import androidx.compose.ui.res.stringResource
-import android.content.Context
-import android.content.SharedPreferences
 import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +21,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.noop.ui.ridge.RidgeButton
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -41,7 +45,6 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +69,6 @@ import com.noop.data.ImportSummary
 import com.noop.data.Metric
 import com.noop.data.PairedDeviceRow
 import com.noop.data.SourceKind
-import com.noop.ble.PuffinExperiment
 import com.noop.ingest.AppleHealthImporter
 import com.noop.ingest.HealthConnectImporter
 import com.noop.ingest.HealthConnectWriter
@@ -109,12 +111,10 @@ import kotlinx.coroutines.withContext
  *                     wired to ActivityResult document launchers.
  */
 @Composable
-fun DataSourcesScreen(vm: AppViewModel) {
+fun DataSourcesScreen(vm: AppViewModel, onOpenLimitations: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val live by vm.live.collectAsStateWithLifecycle()
-    val puffinExperiment = remember { PuffinExperiment.from(context) }
-    var strapHrBroadcast by remember { mutableStateOf(puffinExperiment.broadcastHr) }
     val hrBroadcast by vm.hrBroadcast.collectAsStateWithLifecycle()
     val hrBroadcastAdvertising by vm.hrBroadcastAdvertising.collectAsStateWithLifecycle()
     val hrBroadcastSubscribers by vm.hrBroadcastSubscribers.collectAsStateWithLifecycle()
@@ -124,16 +124,6 @@ fun DataSourcesScreen(vm: AppViewModel) {
     val hcLastSync by vm.hcLastSync.collectAsStateWithLifecycle()
     val hcWriteback by vm.hcWriteback.collectAsStateWithLifecycle()
     val hcWbStatus by vm.hcWritebackStatus.collectAsStateWithLifecycle()
-    DisposableEffect(Unit) {
-        val prefs = context.getSharedPreferences(PuffinExperiment.PREFS, Context.MODE_PRIVATE)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == PuffinExperiment.KEY_BROADCAST_HR) {
-                strapHrBroadcast = puffinExperiment.broadcastHr
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
     var hcReadCategories by remember {
         mutableStateOf(HealthConnectImporter.selectedCategories(context))
     }
@@ -199,6 +189,8 @@ fun DataSourcesScreen(vm: AppViewModel) {
     var busy by remember { mutableStateOf(false) }
     // ah-delete (#616): drives the "Remove Apple Health imported data" confirm dialog.
     var confirmDeleteApple by remember { mutableStateOf(false) }
+    // B2 Hub4: the "Disconnect Health Connect" confirm.
+    var confirmDisconnectHc by remember { mutableStateOf(false) }
 
     // Run an importer off the main thread, refresh the counts, then toast the result.
     fun runImport(block: suspend () -> ImportSummary) {
@@ -217,7 +209,7 @@ fun DataSourcesScreen(vm: AppViewModel) {
                 val countsText = summary.counts.entries.joinToString(", ") { "${it.key}=${it.value}" }
                 vm.ble.externalLog("Import ${summary.source}: $countsText")
             } else {
-                vm.ble.externalLog("Import ${summary.source} failed: ${summary.message}")
+                vm.ble.externalLog("Import ${summary.source} failed: ${summary.message}" + (if (summary.diagnostics.isNotEmpty()) " [${summary.diagnostics}]" else ""))
             }
             // Import & Data Ingest test mode (Test Centre): emit the parser / per-stage / day-delta trace,
             // tagged IMPORT, iff the mode is on. Gated zero-cost when off (one SharedPreferences bool read).
@@ -300,6 +292,20 @@ fun DataSourcesScreen(vm: AppViewModel) {
         }
     }
 
+    // Item 17: how many of the SELECTED read permissions Android reports as granted. Drives the card's state, so
+    // "Not connected" can never show after a permission was granted (the old card only looked at imported rows).
+    var hcGrantedCount by remember { mutableStateOf(0) }
+    fun hcRefreshGrants() {
+        scope.launch {
+            val granted = runCatching {
+                HealthConnectImporter.client(context).permissionController.getGrantedPermissions()
+            }.getOrDefault(emptySet())
+            val wanted = HealthConnectImporter.permissionsFor(HealthConnectImporter.selectedCategories(context))
+            hcGrantedCount = granted.count { it in wanted }
+        }
+    }
+    LaunchedEffect(Unit) { hcRefreshGrants() }
+
     // Health Connect permission request → import once granted.
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         PermissionController.createRequestPermissionResultContract(),
@@ -308,8 +314,9 @@ fun DataSourcesScreen(vm: AppViewModel) {
         if (granted.any { it in selectedPermissions }) {
             runImport { HealthConnectImporter.import(context, vm.repo, ProfileStore.from(context).heightCm) }
         } else {
-            Toast.makeText(context, "Health Connect access not granted.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Permission needed: allow NOOP in Health Connect, then tap Import again.", Toast.LENGTH_LONG).show()
         }
+        hcRefreshGrants()
     }
 
     val healthConnectAvailable = remember {
@@ -336,13 +343,19 @@ fun DataSourcesScreen(vm: AppViewModel) {
             // `any` (not `all`) is deliberate — partial grants are supported (#150). But that alone
             // would never ASK about a permission added in an update, so a newly-read type would come
             // back empty forever (#949). Route through the request once when the set has grown.
-            if (granted.any { it in selectedPermissions } &&
+            // Item 17: ask once for the history permission too, or Health Connect hides everything older than 30
+            // days before the first grant and a long-time user sees "nothing" for most of the window.
+            val historyPrefs = NoopPrefs.of(context)
+            val historyOk = HealthConnectImporter.HISTORY_PERMISSION in granted ||
+                historyPrefs.getBoolean("hc.historyAsked", false)
+            if (granted.any { it in selectedPermissions } && historyOk &&
                 !HealthConnectImporter.hasUnaskedPermissions(context, hcReadCategories)
             ) {
                 runImport { HealthConnectImporter.import(context, vm.repo, ProfileStore.from(context).heightCm) }
             } else {
                 HealthConnectImporter.markPermissionsAsked(context, hcReadCategories)
-                hcPermissionLauncher.launch(selectedPermissions)
+                historyPrefs.edit().putBoolean("hc.historyAsked", true).apply()
+                hcPermissionLauncher.launch(selectedPermissions + HealthConnectImporter.HISTORY_PERMISSION)
             }
         }
     }
@@ -418,10 +431,239 @@ fun DataSourcesScreen(vm: AppViewModel) {
     // `spacedBy(20.dp)`, which the LazyColumn reproduces), so spacing is byte-identical. Only the on-screen
     // cards now compose + get accessibility-walked on scroll — this list of 11 source cards is long. The
     // confirm dialogs below the scaffold are untouched.
+    val nothing = stringResource(R.string.data_ridge_nothing)
+    val importedLabel = stringResource(R.string.data_ridge_imported)
     LazyScreenScaffold(
         title = uiString(R.string.l10n_data_sources_screen_data_sources_5e43d6bb),
         subtitle = "Everything stays on this phone. Bring your history in once, then it's yours.",
     ) {
+        // B2 Hub4 (owner edit): under Ridge the page is the board's source cards (YourData.dc.html); the importers,
+        // counts and settings are the ones below, passed in unchanged.
+        if (ridgeShell) {
+            val hasWhoop = (whoopDays ?: 0) > 0 || (whoopWorkouts ?: 0) > 0
+            val hasApple = (appleDays ?: 0) > 0 || (appleWorkouts ?: 0) > 0
+            val hasHcRows = (hcDays ?: 0) > 0 || (hcWorkouts ?: 0) > 0
+            val hcState = com.noop.ingest.HealthConnectState.of(
+                HealthConnectImporter.sdkStatus(context), hcGrantedCount, hasHcRows, busy,
+            )
+            // Item 17: connected means "permission granted", not "rows imported".
+            val hasHc = com.noop.ingest.HealthConnectState.isConnected(hcState)
+            val hasNutrition = (nutritionDays ?: 0) > 0 || (nutritionWeighIns ?: 0) > 0
+            val hasWear = (wearableDays ?: 0) > 0 || (xiaomiDays ?: 0) > 0 || (liftingWorkouts ?: 0) > 0 || (activityFiles ?: 0) > 0
+            item { Text(stringResource(R.string.data_ridge_intro), style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, lineHeight = 21.sp), color = Ridge.inkMuted) }
+            item {
+                RidgeSourceCard(
+                    title = stringResource(R.string.data_ridge_whoop), description = stringResource(R.string.data_ridge_whoop_d),
+                    state = if (whoopHasHr) stringResource(R.string.data_ridge_streaming) else if (hasWhoop) importedLabel else nothing,
+                    tone = if (whoopHasHr || hasWhoop) SourceTone.ON else SourceTone.OFF,
+                    count = if (hasWhoop) "${whoopDays ?: 0} days · ${whoopWorkouts ?: 0} workouts" else null,
+                ) { RidgeSourceButton(stringResource(R.string.data_ridge_whoop_b), enabled = !busy) { whoopImportLauncher.launch(arrayOf("*/*")) } }
+            }
+            item {
+                val (label, tone) = when {
+                    live.encryptedBond -> stringResource(R.string.data_ridge_streaming) to SourceTone.ON
+                    live.bonded || live.connected -> stringResource(R.string.data_ridge_starting) to SourceTone.BUSY
+                    else -> stringResource(R.string.data_ridge_not_connected) to SourceTone.OFF
+                }
+                RidgeSourceCard(stringResource(R.string.data_ridge_strap), stringResource(R.string.data_ridge_strap_d), label, tone)
+            }
+            item {
+                var hcOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                val cats = hcReadCategories.size
+                RidgeHealthConnectCard(
+                    connected = hasHc,
+                    state = stringResource(
+                        when {
+                            hasHc -> R.string.data_ridge_connected
+                            hcState == com.noop.ingest.HcState.PERMISSION_NEEDED -> R.string.data_ridge_hc_permission_needed
+                            else -> R.string.data_ridge_not_connected
+                        },
+                    ),
+                    tone = if (hasHc) SourceTone.ON else SourceTone.OFF,
+                    description = stringResource(if (hasHc) R.string.data_ridge_hc_on else R.string.data_ridge_hc_off),
+                    stats = listOf(
+                        // Item 17: these two tiles describe the connection, not just the Auto-sync switch / imported rows.
+                        HcStat(
+                            Icons.Filled.Sync,
+                            when {
+                                hcAutoSync -> stringResource(R.string.data_ridge_syncing)
+                                hasHc -> stringResource(R.string.data_ridge_connected)
+                                else -> stringResource(R.string.data_ridge_not_syncing)
+                            },
+                            when {
+                                hcAutoSync -> stringResource(R.string.data_ridge_every, hcSyncHours)
+                                hasHc && hcLastSync > 0L -> stringResource(R.string.data_ridge_last_import, DateUtils.getRelativeTimeSpanString(hcLastSync).toString())
+                                hasHc -> stringResource(R.string.data_ridge_never)
+                                else -> stringResource(R.string.data_ridge_open)
+                            },
+                        ),
+                        HcStat(
+                            Icons.Filled.History,
+                            if (hasHcRows || hasHc) stringResource(R.string.data_ridge_history, hcDays ?: 0) else stringResource(R.string.data_ridge_no_history),
+                            stringResource(
+                                when {
+                                    hasHcRows -> R.string.data_ridge_history_sub
+                                    hasHc -> R.string.data_ridge_no_records
+                                    else -> R.string.data_ridge_no_history_sub
+                                },
+                            ),
+                        ),
+                        HcStat(Icons.Filled.Category, stringResource(R.string.data_ridge_cats, cats), stringResource(R.string.data_ridge_cats_sub)),
+                    ),
+                    open = hcOpen, onToggle = { hcOpen = !hcOpen },
+                ) {
+                    Text(stringResource(R.string.data_ridge_hc_line), style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp), color = Ridge.inkMuted)
+                    Text(
+                        if (hcLastSync == 0L) stringResource(R.string.data_ridge_never)
+                        else stringResource(R.string.data_ridge_last_sync, DateUtils.getRelativeTimeSpanString(hcLastSync).toString()),
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, lineHeight = 16.sp), color = Ridge.inkSubtle,
+                    )
+                    // Item 17: why the last import brought nothing, in plain words, with a way to act on it.
+                    val lastMessage = remember(hcLastSync, busy) {
+                        NoopPrefs.of(context).getString(HealthConnectImporter.KEY_LAST_MESSAGE, null)
+                    }
+                    if (lastMessage != null && !busy) {
+                        Text(lastMessage, style = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, lineHeight = 16.sp), color = Ridge.inkMuted)
+                    }
+                    if (healthConnectAvailable && (hcState == com.noop.ingest.HcState.PERMISSION_NEEDED || lastMessage != null)) {
+                        RidgeSourceButton(stringResource(R.string.data_ridge_hc_open_settings), enabled = !busy) {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        }
+                    }
+                    if (healthConnectAvailable) {
+                        RidgeSourceButton(stringResource(R.string.data_ridge_hc_import), enabled = !busy) { startHealthConnect() }
+                        Text(stringResource(R.string.data_ridge_read).uppercase(), style = RidgeType.eyebrow.copy(fontSize = 9.sp), color = Ridge.inkSubtle)
+                        HealthConnectCategorySelector(
+                            selected = hcReadCategories,
+                            onSelectionChange = { categories ->
+                                hcReadCategories = categories
+                                HealthConnectImporter.setSelectedCategories(context, categories)
+                            },
+                        )
+                        RidgeToggleRow(stringResource(R.string.data_ridge_auto), stringResource(R.string.data_ridge_auto_note), hcAutoSync) { on ->
+                            vm.setHcAutoSync(on)
+                            if (on) startHealthConnect()
+                        }
+                        if (hcAutoSync) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(uiString(R.string.l10n_data_sources_screen_every_3560d90b), style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp), color = Ridge.inkMuted)
+                                SegmentedPillControl(items = listOf(6, 12, 24), selection = hcSyncHours, label = { "${it}h" }, onSelect = { vm.setHcSyncHours(it) })
+                            }
+                        }
+                        RidgeToggleRow(
+                            stringResource(R.string.data_ridge_share),
+                            when {
+                                !hcWriteback -> stringResource(R.string.data_ridge_share_off)
+                                hcWbStatus.code == NoopPrefs.HC_WB_PERMISSION_DENIED -> stringResource(R.string.data_ridge_share_paused)
+                                hcWbStatus.code == NoopPrefs.HC_WB_REMOTE_ERROR -> stringResource(R.string.data_ridge_share_failed)
+                                hcWbStatus.code.isNotEmpty() -> stringResource(R.string.data_ridge_share_last, DateUtils.getRelativeTimeSpanString(hcWbStatus.atMs).toString())
+                                else -> stringResource(R.string.data_ridge_share_never)
+                            },
+                            hcWriteback,
+                        ) { on ->
+                            vm.setHcWriteback(on)
+                            if (on) startWriteback()
+                        }
+                        if (hasHc || hcAutoSync || hcWriteback) {
+                            Text(
+                                stringResource(R.string.data_ridge_hc_disconnect),
+                                style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                                color = Ridge.inkMuted,
+                                modifier = Modifier.clickable(enabled = !busy) { confirmDisconnectHc = true }.padding(vertical = 6.dp),
+                            )
+                        }
+                    } else {
+                        Text(stringResource(R.string.data_ridge_hc_missing), style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp), color = Ridge.inkMuted)
+                    }
+                }
+            }
+            item {
+                RidgeSourceCard(
+                    title = uiString(R.string.l10n_data_sources_screen_apple_health_b19b87da), description = stringResource(R.string.data_ridge_apple_d),
+                    state = if (hasApple) importedLabel else nothing, tone = if (hasApple) SourceTone.ON else SourceTone.OFF,
+                    count = if (hasApple) "${appleDays ?: 0} days · ${appleWorkouts ?: 0} workouts" else null,
+                ) {
+                    RidgeSourceButton(stringResource(R.string.data_ridge_apple_b), enabled = !busy) { appleImportLauncher.launch(arrayOf("*/*")) }
+                    if (hasApple) {
+                        Text(
+                            stringResource(R.string.data_ridge_apple_rm),
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                            color = Ridge.inkMuted,
+                            modifier = Modifier.clickable(enabled = !busy) { confirmDeleteApple = true }.padding(vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+            item {
+                RidgeSourceCard(
+                    title = stringResource(R.string.data_ridge_nut), description = stringResource(R.string.data_ridge_nut_d),
+                    state = if (hasNutrition) importedLabel else nothing, tone = if (hasNutrition) SourceTone.ON else SourceTone.OFF,
+                    count = if (hasNutrition) "${nutritionDays ?: 0} days · ${nutritionWeighIns ?: 0} weigh-ins" else null,
+                ) { RidgeSourceButton(stringResource(R.string.data_ridge_nut_b), enabled = !busy) { nutritionImportLauncher.launch(arrayOf("*/*")) } }
+            }
+            item {
+                var pick by remember { mutableStateOf(false) }
+                RidgeSourceCard(
+                    title = stringResource(R.string.data_ridge_wear), description = stringResource(R.string.data_ridge_wear_d),
+                    state = if (hasWear) importedLabel else nothing, tone = if (hasWear) SourceTone.ON else SourceTone.OFF,
+                    count = if (hasWear) {
+                        "${(wearableDays ?: 0) + (xiaomiDays ?: 0)} days · ${(liftingWorkouts ?: 0) + (activityFiles ?: 0)} workouts"
+                    } else null,
+                ) {
+                    Box {
+                        RidgeSourceButton(stringResource(R.string.data_ridge_wear_b), enabled = !busy) { pick = true }
+                        androidx.compose.material3.DropdownMenu(expanded = pick, onDismissRequest = { pick = false }) {
+                            listOf(
+                                R.string.data_ridge_w_oura to wearableImportLauncher, R.string.data_ridge_w_mi to xiaomiImportLauncher,
+                                R.string.data_ridge_w_lift to liftingImportLauncher, R.string.data_ridge_w_file to activityFileImportLauncher,
+                            ).forEach { (label, launcher) ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(label), color = Ridge.ink) },
+                                    onClick = { pick = false; launcher.launch(arrayOf("*/*")) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                val devices = if (hrBroadcastSubscribers == 1) stringResource(R.string.data_ridge_devices_1) else stringResource(R.string.data_ridge_devices_n, hrBroadcastSubscribers)
+                RidgeSourceCard(
+                    title = stringResource(R.string.data_ridge_bc), description = stringResource(R.string.data_ridge_bc_d),
+                    state = when {
+                        !hrBroadcast -> stringResource(R.string.data_ridge_off)
+                        hrBroadcastAdvertising -> stringResource(R.string.data_ridge_broadcasting)
+                        else -> stringResource(R.string.data_ridge_starting)
+                    },
+                    tone = if (hrBroadcast && hrBroadcastAdvertising) SourceTone.ON else if (hrBroadcast) SourceTone.BUSY else SourceTone.OFF,
+                ) {
+                    RidgeToggleRow(stringResource(R.string.data_ridge_bc_row), null, hrBroadcast) { on -> if (on) requestAdvertise() else vm.setHrBroadcast(false) }
+                    if (hrBroadcast) {
+                        Text(
+                            stringResource(R.string.data_ridge_bc_warn, devices),
+                            style = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, lineHeight = 17.sp), color = Ridge.stateLow,
+                        )
+                    }
+                    hrBroadcastStatus?.let { note -> Text(note, style = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, lineHeight = 17.sp), color = Ridge.stateLow) }
+                }
+            }
+            if (onOpenLimitations != null) {
+                item {
+                    Text(
+                        stringResource(R.string.data_ridge_ins_link),
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                        color = Ridge.brand, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenLimitations).padding(8.dp),
+                    )
+                }
+            }
+            return@LazyScreenScaffold
+        }
         // --- WHOOP data (cached history) ---
         item {
         SourceCard(
@@ -534,7 +776,9 @@ fun DataSourcesScreen(vm: AppViewModel) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(uiString(R.string.l10n_data_sources_screen_auto_sync_periodically_5f3041e8), style = NoopType.subhead, color = Palette.textPrimary)
                         Text(
-                            uiString(R.string.l10n_data_sources_screen_re_pull_new_health_connect_data_3e9c3914),
+                            uiString(R.string.l10n_data_sources_screen_re_pull_new_health_connect_data_3e9c3914) +
+                                " time you open NOOP, if it's been longer than the interval below. " +
+                                "Read-only; never overwrites strap data.",
                             style = NoopType.footnote,
                             color = Palette.textTertiary,
                         )
@@ -573,11 +817,8 @@ fun DataSourcesScreen(vm: AppViewModel) {
                         )
                     }
                     Text(
-                        uiString(
-                            R.string.l10n_data_sources_screen_last_sync_b793ffab,
-                            if (hcLastSync == 0L) "not yet"
-                            else DateUtils.getRelativeTimeSpanString(hcLastSync).toString(),
-                        ),
+                        uiString(R.string.l10n_data_sources_screen_last_sync_b793ffab) + " " + if (hcLastSync == 0L) "not yet"
+                        else DateUtils.getRelativeTimeSpanString(hcLastSync).toString(),
                         style = NoopType.footnote,
                         color = Palette.textTertiary,
                     )
@@ -592,7 +833,10 @@ fun DataSourcesScreen(vm: AppViewModel) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(uiString(R.string.l10n_data_sources_screen_share_back_to_health_connect_1d578f4a), style = NoopType.subhead, color = Palette.textPrimary)
                         Text(
-                            uiString(R.string.l10n_data_sources_screen_write_the_metrics_noop_computes_from_439940c2),
+                            uiString(R.string.l10n_data_sources_screen_write_the_metrics_noop_computes_from_439940c2) +
+                                " respiratory rate, heart rate, steps, active energy and sleep) into " +
+                                "Health Connect so other apps can use them. Only NOOP's own values are " +
+                                "shared. Imported data is never echoed back.",
                             style = NoopType.footnote,
                             color = Palette.textTertiary,
                         )
@@ -635,7 +879,8 @@ fun DataSourcesScreen(vm: AppViewModel) {
                             color = Palette.accent,
                         )
                         else -> Text(   // HC_WB_OK
-                            uiString(R.string.l10n_data_sources_screen_last_shared_6bf8389c, DateUtils.getRelativeTimeSpanString(hcWbStatus.atMs).toString()),
+                            uiString(R.string.l10n_data_sources_screen_last_shared_6bf8389c) +
+                                DateUtils.getRelativeTimeSpanString(hcWbStatus.atMs).toString(),
                             style = NoopType.footnote,
                             color = Palette.textTertiary,
                         )
@@ -894,7 +1139,7 @@ fun DataSourcesScreen(vm: AppViewModel) {
         SourceCard(
             title = uiString(R.string.l10n_data_sources_screen_whoop_strap_live_ble_217f7df6),
             icon = Icons.Filled.Bluetooth,
-            subtitle = uiString(R.string.data_sources_whoop_live_subtitle),
+            subtitle = "Pairs directly with your strap over Bluetooth: no WHOOP app, no cloud.",
         ) {
             val (label, tone) = when {
                 // encryptedBond, not bonded — see strapStatusTitle. A 5/MG streaming over the open
@@ -912,51 +1157,40 @@ fun DataSourcesScreen(vm: AppViewModel) {
                 else -> "Not connected. Open Live to pair." to StrandTone.Critical
             }
             StatePill(title = label, tone = tone, showsDot = true, pulsing = live.connected && !live.bonded)
-            val strapBroadcastTitle = uiString(R.string.raw_diag_broadcast_hr)
-            val strapBroadcastDescription = uiString(R.string.data_sources_band_broadcast_description)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(strapBroadcastTitle, style = NoopType.subhead, color = Palette.textPrimary)
-                    Text(
-                        strapBroadcastDescription,
-                        style = NoopType.footnote,
-                        color = Palette.textTertiary,
-                    )
-                }
-                Switch(
-                    checked = strapHrBroadcast,
-                    onCheckedChange = { enabled ->
-                        strapHrBroadcast = enabled
-                        puffinExperiment.broadcastHr = enabled
-                        vm.ble.setBroadcastHr(enabled)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Palette.surfaceBase,
-                        checkedTrackColor = Palette.accent,
-                        uncheckedThumbColor = Palette.textSecondary,
-                        uncheckedTrackColor = Palette.surfaceInset,
-                        uncheckedBorderColor = Palette.hairline,
-                    ),
-                    modifier = Modifier.semantics {
-                        contentDescription = strapBroadcastTitle
-                    },
-                )
-            }
         }
         }
-
-        // Keep the final control clear of the app and system navigation bars on shorter phones.
-        item { Spacer(Modifier.height(96.dp)) }
 
     }
 
     // ah-delete (#616): strongly-worded confirm before purging the "apple-health" source. On confirm,
     // deletes every Apple-Health-sourced row (deviceId-keyed tables) in one transaction via the registry,
     // re-counts so the card flips back to "Nothing imported", and toasts the result.
+    if (confirmDisconnectHc) {
+        AlertDialog(
+            onDismissRequest = { confirmDisconnectHc = false },
+            containerColor = if (ridgeShell) Ridge.bg400 else Palette.surfaceOverlay,
+            title = { Text(stringResource(R.string.data_ridge_hc_disconnect), style = NoopType.title2, color = Palette.textPrimary) },
+            text = { Text(stringResource(R.string.data_ridge_hc_disconnect_body), style = NoopType.subhead, color = Palette.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDisconnectHc = false
+                    scope.launch {
+                        // Stop everything that uses Health Connect first, then withdraw the permissions. Imported rows stay.
+                        vm.setHcAutoSync(false)
+                        vm.setHcWriteback(false)
+                        runCatching { HealthConnectImporter.client(context).permissionController.revokeAllPermissions() }
+                        vm.ble.externalLog("Health Connect: disconnected (permissions revoked, auto-sync and sharing off)")
+                        Toast.makeText(context, context.getString(R.string.data_ridge_hc_disconnected), Toast.LENGTH_LONG).show()
+                    }
+                }) { Text(stringResource(R.string.data_ridge_hc_disconnect_go), style = NoopType.body, color = Palette.statusCritical) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDisconnectHc = false }) {
+                    Text(uiString(R.string.l10n_data_sources_screen_cancel_77dfd213), style = NoopType.body, color = Palette.textSecondary)
+                }
+            },
+        )
+    }
     if (confirmDeleteApple) {
         AlertDialog(
             onDismissRequest = { confirmDeleteApple = false },
@@ -1065,7 +1299,7 @@ private fun BackupButton(
     tint: Color = Palette.accent,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = if (ridgeShell) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
     val ink = if (enabled) tint else tint.copy(alpha = Palette.disabledOpacity)
     Row(
         modifier = modifier

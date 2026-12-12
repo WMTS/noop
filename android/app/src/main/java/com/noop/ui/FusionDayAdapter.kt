@@ -30,7 +30,10 @@ object FusionDayAdapter {
         MetricSpec("skin_temp", "Skin temperature"),
         MetricSpec("spo2", "Blood O₂"),
         MetricSpec("steps", "Steps"),
-        MetricSpec("active_kcal", "Active energy"),
+        // Calories = total calories burned (owner, 21 Nov): the strap vs an import's resting + active total. Health Connect's own
+        // "Active energy" has no second source, so it stays off this page.
+        MetricSpec("active_kcal", "Calories"),
+        MetricSpec("vo2max", "VO₂ max"),
         MetricSpec("sleep_total_min", "Asleep time"),
         MetricSpec("sleep_deep_min", "Deep sleep"),
         MetricSpec("sleep_rem_min", "REM sleep"),
@@ -94,10 +97,24 @@ object FusionDayAdapter {
 
         val contributingSources = perSource.count { it.second != null }
 
+        // Values that do not live in a source's daily row: the phone imports keep calories and VO₂ max in their own table, and
+        // the strap's weekly VO₂ max estimate is a stored series.
+        val appleRows: Map<FusionSource, com.noop.data.AppleDaily?> = mapOf(
+            FusionSource.APPLE_HEALTH to runCatching { repo.appleDaily(WhoopRepository.APPLE_HEALTH_SOURCE, day, day).firstOrNull() }.getOrNull(),
+            FusionSource.HEALTH_CONNECT to runCatching { repo.appleDaily(WhoopRepository.HEALTH_CONNECT_SOURCE, day, day).firstOrNull() }.getOrNull(),
+        )
+        val strapVo2 = runCatching {
+            val from = java.time.LocalDate.parse(day).minusDays(7).toString()
+            sourceIds(activeStrapId).first { it.first == FusionSource.NOOP_COMPUTED }.second.firstNotNullOfOrNull { id ->
+                repo.metricSeries(id, "vo2max_est", from, day).lastOrNull()?.value
+            }
+        }.getOrNull()
+
         val rows = ArrayList<FusedRow>()
         for (spec in METRICS) {
             val inputs = perSource.mapNotNull { (source, row) ->
-                row?.let { WhoopRepository.dailyColumn(spec.key, it)?.let { v -> FusionInput(source, v) } }
+                val v = extraValue(spec.key, source, appleRows[source], strapVo2) ?: row?.let { WhoopRepository.dailyColumn(spec.key, it) }
+                v?.let { FusionInput(source, it) }
             }
             val point = FusionResolver.resolve(spec.key, inputs) ?: continue
             rows.add(FusedRow(point = point, label = spec.label))
@@ -111,6 +128,20 @@ object FusionDayAdapter {
             dayOwner = dayOwner,
             contributingSourceCount = contributingSources,
         )
+    }
+
+    /**
+     * A source's value for [key] when it is not in the daily row: a phone import's whole-day calories (resting + active, both
+     * required) and its own VO₂ max, and the strap's weekly VO₂ max estimate. Null means "use the daily row".
+     */
+    internal fun extraValue(key: String, source: FusionSource, apple: com.noop.data.AppleDaily?, strapVo2: Double?): Double? = when (key) {
+        "active_kcal" -> apple?.let { CalorieMetrics.importedTotal(it) }
+        "vo2max" -> when (source) {
+            FusionSource.APPLE_HEALTH, FusionSource.HEALTH_CONNECT -> apple?.vo2max?.takeIf { it > 0.0 }
+            FusionSource.NOOP_COMPUTED -> strapVo2?.takeIf { it > 0.0 }
+            else -> null
+        }
+        else -> null
     }
 
     /** Pick the day's score-owner via [DayOwnerResolver]: active strap (0) beats imports/phone. */

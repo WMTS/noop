@@ -7,6 +7,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -109,6 +111,24 @@ fun MindSection(vm: AppViewModel) {
                         style = NoopType.subhead,
                         color = Palette.textTertiary,
                     )
+                } else if (ridgeShell) {
+                    // B2 Hub2b (Journal.dc.html): always the five buttons, a coloured dot over a word; today's is lit.
+                    Text(
+                        uiString(R.string.l10n_mind_section_how_are_you_feeling_today_5667deff),
+                        style = RidgeType.titleSm.copy(fontSize = 22.sp, lineHeight = 26.sp),
+                        color = Ridge.ink,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MOOD_FACES.forEachIndexed { i, face ->
+                            RidgeMoodButton(face, todayMood?.let { abs(it - face.value) < 0.5 } == true, Ridge.states[i], Modifier.weight(1f)) {
+                                scope.launch { store.setMood(todayKey, face.value); moodSeq++ }
+                            }
+                        }
+                    }
+                    Text(
+                        uiString(R.string.l10n_mind_section_one_check_in_per_day_picking_b103f22e),
+                        style = TRN_LEGEND, color = Ridge.inkSubtle,
+                    )
                 } else if (todayMood == null || editing) {
                     // --- Open check-in: the 5-face scale -----------------------
                     Text(
@@ -163,17 +183,15 @@ fun MindSection(vm: AppViewModel) {
                     if (checkInDays < MIND_GATE_DAYS) {
                         val left = MIND_GATE_DAYS - checkInDays
                         Text(
-                            uiString(
-                                R.string.l10n_mind_section_mood_correlations_unlock_after_mind_gate_f0c62abe,
-                                MIND_GATE_DAYS,
-                                uiPlural(R.plurals.trends_n_days, left, left),
-                            ),
+                            uiString(R.string.l10n_mind_section_mood_correlations_unlock_after_mind_gate_f0c62abe, MIND_GATE_DAYS) +
+                                " check-ins: $left more ${if (left == 1) "day" else "days"} to go.",
                             style = NoopType.footnote,
                             color = Palette.textTertiary,
                         )
                     } else if (lines.isEmpty()) {
                         Text(
-                            uiString(R.string.l10n_mind_section_not_enough_overlapping_history_to_correlate_d36b91f9),
+                            uiString(R.string.l10n_mind_section_not_enough_overlapping_history_to_correlate_d36b91f9) +
+                                " body metrics yet.",
                             style = NoopType.footnote,
                             color = Palette.textTertiary,
                         )
@@ -347,5 +365,27 @@ private object MindCorrelationEngine {
         if (r > 1.0) r = 1.0
         if (r < -1.0) r = -1.0
         return MindCorrelation(r = r, n = n)
+    }
+}
+
+
+/** One of the board's five mood buttons: a coloured dot over a word, lit when it is today's check-in. */
+@Composable
+private fun RidgeMoodButton(face: MoodFace, selected: Boolean, color: androidx.compose.ui.graphics.Color, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(Ridge.radiusMd)
+    val desc = "${face.word}, mood ${face.value.toInt()} of 5"
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (selected) color.copy(alpha = 0.16f) else Ridge.glassFill)
+            .border(1.dp, if (selected) color.copy(alpha = 0.7f) else Ridge.glassStroke, shape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = desc }
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(Modifier.size(14.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+        Text(face.word, style = TRN_LEGEND.copy(fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = if (selected) Ridge.ink else Ridge.inkMuted, maxLines = 1)
     }
 }

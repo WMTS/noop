@@ -2,6 +2,8 @@ package com.noop.ui
 
 import com.noop.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -140,31 +142,53 @@ fun RhythmConsentGate(
     onCancel: (() -> Unit)? = null,
 ) {
     var checked by remember { mutableStateOf(false) }
+    // R7c: on a Ridge tool page the gate sits on the Ridge page backdrop with the Ridge title and button.
+    val ridge = LocalRidgeToolPage.current
+    val backdrop = ridgeToolBackdropOr(null)
     Surface(modifier = Modifier.fillMaxSize(), color = Palette.surfaceBase) {
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        if (backdrop != null) Box(Modifier.fillMaxSize()) { backdrop() }
+        Column(modifier = Modifier.fillMaxSize().pageStatusBarPadding().padding(horizontal = 24.dp)) {
             Spacer(Modifier.height(40.dp))
-            Text(uiString(R.string.l10n_rhythm_screen_before_you_turn_on_rhythm_e85a832c), style = NoopType.title1, color = Palette.textPrimary)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                uiString(R.string.l10n_rhythm_screen_an_experimental_picture_of_your_beat_966289c6),
-                style = NoopType.subhead, color = Palette.textSecondary,
-            )
+            if (ridge) {
+                // B2 Hub3b (Rhythm.dc.html): the page is "Rhythm"; "Before you turn on Rhythm" heads the card below.
+                ScaffoldTitleBlock(
+                    stringResource(R.string.nav_rhythm),
+                    uiString(R.string.l10n_rhythm_screen_an_experimental_picture_of_your_beat_966289c6),
+                )
+            } else {
+                Text(uiString(R.string.l10n_rhythm_screen_before_you_turn_on_rhythm_e85a832c), style = NoopType.title1, color = Palette.textPrimary)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    uiString(R.string.l10n_rhythm_screen_an_experimental_picture_of_your_beat_966289c6),
+                    style = NoopType.subhead, color = Palette.textSecondary,
+                )
+            }
             Spacer(Modifier.height(20.dp))
 
             Column(
                 modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                RhythmConsent.points.forEach { (head, body) ->
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(head, style = NoopType.headline, color = Palette.textPrimary)
-                        Text(body, style = NoopType.footnote, color = Palette.textSecondary)
+                val consentBody: @Composable () -> Unit = {
+                    if (ridge) Text(
+                        uiString(R.string.l10n_rhythm_screen_before_you_turn_on_rhythm_e85a832c),
+                        style = RidgeType.titleSm, color = Ridge.ink,
+                    )
+                    RhythmConsent.points.forEach { (head, body) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(head, style = if (ridge) RidgeType.body.copy(fontWeight = FontWeight.SemiBold) else NoopType.headline, color = if (ridge) Ridge.ink else Palette.textPrimary)
+                            Text(body, style = if (ridge) TRN_LEGEND.copy(fontSize = 14.sp, lineHeight = 20.sp) else NoopType.footnote, color = if (ridge) Ridge.inkMuted else Palette.textSecondary)
+                        }
                     }
+                    Text(
+                        uiString(R.string.l10n_rhythm_screen_this_is_a_wellness_visualization_not_3409b935),
+                        style = NoopType.footnote, color = if (ridge) Ridge.inkSubtle else Palette.textTertiary,
+                    )
                 }
-                Text(
-                    uiString(R.string.l10n_rhythm_screen_this_is_a_wellness_visualization_not_3409b935),
-                    style = NoopType.footnote, color = Palette.textTertiary,
-                )
+                // The board's one card for the consent text; v10 keeps its bare column.
+                if (ridge) com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { consentBody() }
+                } else consentBody()
             }
 
             Spacer(Modifier.height(12.dp))
@@ -172,7 +196,7 @@ fun RhythmConsentGate(
                 Checkbox(
                     checked = checked,
                     onCheckedChange = { checked = it },
-                    colors = CheckboxDefaults.colors(checkedColor = Palette.accent),
+                    colors = if (ridge) CheckboxDefaults.colors(checkedColor = Ridge.brand, checkmarkColor = Ridge.inkOnLiquid, uncheckedColor = Ridge.inkMuted) else CheckboxDefaults.colors(checkedColor = Palette.accent),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -187,18 +211,19 @@ fun RhythmConsentGate(
                 enabled = checked,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Palette.gold,
-                    contentColor = Palette.goldDeepText,
+                    containerColor = if (ridge) Ridge.brand else Palette.gold,
+                    contentColor = if (ridge) Ridge.inkOnLiquid else Palette.goldDeepText,
                 ),
             ) {
                 Text(uiString(R.string.l10n_rhythm_screen_turn_on_rhythm_2275168c), style = NoopType.body)
             }
             if (onCancel != null) {
                 TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
-                    Text(uiString(R.string.l10n_rhythm_screen_not_now_e4571490), style = NoopType.body, color = Palette.gold)
+                    Text(uiString(R.string.l10n_rhythm_screen_not_now_e4571490), style = NoopType.body, color = if (ridge) Ridge.brand else Palette.gold)
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            // Clear the overlay tab bar (#1836), or the gate's button sits under it.
+            Spacer(Modifier.height(24.dp + BottomBarStyleStore.barHeightForContent()))
         }
     }
 }

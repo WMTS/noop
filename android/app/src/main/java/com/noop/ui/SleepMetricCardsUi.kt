@@ -555,44 +555,6 @@ internal fun DurationTrend(m: SleepModel) {
                 TrendPlaceholder()
             }
         }
-
-        SleepChartCard(
-            title = uiString(R.string.l10n_sleep_screen_sleep_debt_3aec7d9c),
-            subtitle = "Sleep debt per day",
-            // #691: sleep debt is usually well under an hour, so decimal hours ("0.6h") reads badly —
-            // show hours+minutes. trendDebtHours is in hours; durationText takes minutes.
-            trailing = m.trendDebtHours.lastOrNull()?.let { durationText(it * 60.0) },
-            tint = Palette.restColor,
-            footer = {
-                SleepChartFooter(
-                    listOf(
-                        "Avg" to (m.trendDebtHours.sleepAverageOrNull()?.let { durationText(it * 60.0) } ?: "â€”"),
-                        "Max" to (m.trendDebtHours.maxOrNull()?.let { durationText(it * 60.0) } ?: "â€”"),
-                        "Days" to "${m.trendDebtHours.size}",
-                    ),
-                )
-            },
-        ) {
-            if (m.trendDebtHours.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BarChart(
-                        values = m.trendDebtHours,
-                        modifier = Modifier.fillMaxWidth().height(Metrics.compactChartHeight)
-                            .semantics { contentDescription = uiString(R.string.l10n_sleep_screen_sleep_debt_trend_chart_9e178776) },
-                        color = Palette.metricRose,
-                        selectionEnabled = true,
-                        selectionLabels = m.trendDates.map(::shortDayLabel),   // #691: hover shows date + value
-                        // #1662: debt is shown as a DURATION ("7h 20m") in the card's trailing value and
-                        // its Avg/Max row, so a bare "7.3" on tap was a different unit, not just a
-                        // different precision.
-                        formatValue = { durationText(it * 60.0) },
-                    )
-                    DateAxisRow(m.trendDates)
-                }
-            } else {
-                TrendPlaceholder()
-            }
-        }
     }
 }
 
@@ -998,11 +960,9 @@ internal fun SleepConsistencyCard(
     // old "share of nights within 45 min of typical" count. The bed/wake scatter + SD labels below are
     // unchanged (they visualise the same onsets). Falls back to 0 only when the score is unavailable.
     val consistencyPct = consistencyScore?.toFloat()?.coerceIn(0f, 100f) ?: 0f
-    val typicalBedLabel = run {
-        val h = ((typicalBed + 24f) % 24f).toInt()
-        String.format(Locale.US, "%02d:00", h)
-    }
-    val typicalWakeLabel = String.format(Locale.US, "%02d:00", typicalWake.toInt().coerceIn(0, 23))
+    // R9c: the mean to the minute. "%02d:00" cut it to the hour, so a typical 22:54 bedtime read "22:00".
+    val typicalBedLabel = hourOfDayLabel(typicalBed)
+    val typicalWakeLabel = hourOfDayLabel(typicalWake)
 
     // Y from −4h (20:00) to 18h (18:00 next day) — matches the 6 PM sensor-read window cap.
     val yMin = -4f; val yMax = 18f; val yRange = yMax - yMin
@@ -1109,8 +1069,8 @@ internal fun SleepConsistencyCard(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(Metrics.space14)) {
-                SleepLegendDot("Typical bedtime  $typicalBedLabel", Palette.metricPurple)
-                SleepLegendDot("Wake  $typicalWakeLabel", Palette.restColor)
+                SleepLegendDot(uiString(R.string.sleep_typical_bedtime, typicalBedLabel), Palette.metricPurple)
+                SleepLegendDot(uiString(R.string.sleep_typical_wake, typicalWakeLabel), Palette.restColor)
             }
 
             SleepHairline()
@@ -1128,4 +1088,11 @@ internal fun SleepConsistencyCard(
             }
         }
     }
+}
+
+/** A fractional hour (negative for the evening before, as the bed/wake chart folds it) as "HH:mm", 24-hour, rounded
+ *  to the minute (R9c). */
+internal fun hourOfDayLabel(hour: Float): String {
+    val minutes = Math.round(((hour % 24f) + 24f) % 24f * 60f) % (24 * 60)
+    return String.format(Locale.US, "%02d:%02d", minutes / 60, minutes % 60)
 }

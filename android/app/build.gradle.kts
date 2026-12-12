@@ -23,13 +23,22 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.noop.whoop"
+        // Noop Ridge installs as its own app (owner, 2026-11-13), so it runs beside v10 NOOP (com.noop.whoop…) on one
+        // phone for comparison, and a Ridge APK never collides with a v10 build signed by another key. The Kotlin
+        // namespace (com.noop) is unchanged; only the installed package differs.
+        applicationId = "com.noop.app.ridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 558
-        versionName = "12.1.0"
+        versionCode = 532
+        versionName = "12.2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Noop Ridge shell (A-01 / B-01): the Ridge tokens app-wide (dark only, D-10) and, from A-01, the
+        // Ridge bottom bar and Hub. false restores the v10 look and navigation. Removed at Ridge 1.0 (Sprint 5).
+        // Rollback (R10c): `-PridgeShell=false` builds the v10 shell over the same data, with no code edit.
+        val ridgeShell = (findProperty("ridgeShell") as String?)?.trim() ?: "true"
+        require(ridgeShell == "true" || ridgeShell == "false") { "-PridgeShell must be true or false, not '$ridgeShell'" }
+        buildConfigField("boolean", "RIDGE_SHELL", ridgeShell)
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -58,10 +67,8 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            // Rick fork: own app id so it never collides with upstream's debug/staging builds.
-            applicationIdSuffix = ".rick"
-            // Rick fork: "-runner.N", N from fork-version.txt at the repo root (bump it with each change).
-            versionNameSuffix = "-runner." + (runCatching { rootProject.file("../fork-version.txt").readText().trim() }.getOrNull() ?: "0")
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
         }
         release {
             // Shipped UNMINIFIED for reliability. R8 minification crashes this app at runtime: full-mode
@@ -90,7 +97,7 @@ android {
             }
             // Fork staging release: built with -PstagingRelease (the fork testing-build CI only), the
             // release APK gets its own id/name so it installs BESIDE both the official app and the
-            // .debug staging build. A real release (no property) keeps the true com.noop.whoop id.
+            // .debug staging build. A real release (no property) keeps the plain com.noop.app.ridge id.
             if (isStagingRelease) {
                 applicationIdSuffix = ".staging"
                 versionNameSuffix = "-staging"
@@ -99,10 +106,11 @@ android {
     }
 
     // Two clearly-distinct apps that install side-by-side:
-    //   • full → "NOOP"      (com.noop.whoop)     — the real app, starts empty, pair a strap / import.
-    //   • demo → "NOOP Demo"  (com.noop.whoop.demo) — preloaded with 120 days of synthetic data and
+    //   • full → "Noop Ridge"       (com.noop.app.ridge)      — the real app, starts empty, pair a strap / import.
+    //   • demo → "Noop Ridge Demo"  (com.noop.app.ridge.demo) — preloaded with 120 days of synthetic data and
     //                          a visible DEMO badge, so anyone can explore every screen with no strap.
-    // Build e.g. ./gradlew assembleFullRelease assembleDemoRelease.
+    //                          Debug only: the demo flavor has no release variant (see androidComponents).
+    // Build e.g. ./gradlew assembleFullRelease assembleDemoDebug.
     flavorDimensions += "tier"
     productFlavors {
         create("full") {
@@ -128,6 +136,23 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests {
+            // B-02: Robolectric renders the Ridge components with the app's bundled fonts, so unit tests see
+            // the merged Android resources. Roborazzi records with -Proborazzi.record=true and compares otherwise.
+            isIncludeAndroidResources = true
+            all {
+                // Robolectric closes a ParcelFileDescriptor by reflecting into java.io.FileDescriptor, which JDK 17 refuses
+                // unless the package is opened. The backup round-trip test (BackupRoundTripTest) opens one.
+                it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
+                if (project.hasProperty("roborazzi.record")) {
+                    it.systemProperty("roborazzi.test.record", "true")
+                } else {
+                    it.systemProperty("roborazzi.test.verify", "true")
+                }
+            }
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -144,6 +169,51 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+// A release build must never carry the demo flag (Ridge S0-04). ENABLE_DEMO preloads a synthetic dataset
+// on first launch (DemoSeeder), which belongs on a debug build only. Two layers:
+//   1. The demo flavor has no release variant at all, so `assembleDemoRelease` / `bundleDemoRelease` no
+//      longer exist. The demo app is a debug-only build (`assembleDemoDebug`).
+//   2. Every release variant that remains checks its own generated BuildConfig before it can be assembled
+//      or bundled, and fails if ENABLE_DEMO is true. That catches a future flavor, or a flipped flag on
+//      `full`, which the variant filter alone would not. CI runs the same check on its own through
+//      `verifyNoDemoInShippedBuilds` (no "Release" in the name, so it does not trip the keystore guard).
+androidComponents {
+    beforeVariants(selector().withBuildType("release").withFlavor("tier" to "demo")) { it.enable = false }
+
+    onVariants(selector().withBuildType("release")) { variant ->
+        val cap = variant.name.replaceFirstChar { it.uppercase() }
+        val flavorDir = variant.flavorName.orEmpty()
+        val buildConfig = layout.buildDirectory.file(
+            "generated/source/buildConfig/$flavorDir/${variant.buildType}/com/noop/BuildConfig.java",
+        )
+        val verify = tasks.register("verify${cap}DemoFlag") {
+            group = "verification"
+            description = "Fails if the ${variant.name} build has ENABLE_DEMO = true (Ridge S0-04)."
+            dependsOn("generate${cap}BuildConfig")
+            inputs.file(buildConfig)
+            val variantName = variant.name
+            doLast {
+                val source = buildConfig.get().asFile.readText()
+                if (Regex("""\bENABLE_DEMO\s*=\s*true\b""").containsMatchIn(source)) {
+                    throw GradleException(
+                        "$variantName is a release build with ENABLE_DEMO = true. Demo data must never " +
+                            "ship in a release; build the demo app as a debug variant instead.",
+                    )
+                }
+            }
+        }
+        tasks.configureEach {
+            if (name == "assemble$cap" || name == "bundle$cap") dependsOn(verify)
+        }
+    }
+}
+
+tasks.register("verifyNoDemoInShippedBuilds") {
+    group = "verification"
+    description = "Runs the ENABLE_DEMO check for every release variant (Ridge S0-04). CI entry point."
+    dependsOn(tasks.matching { it.name.startsWith("verify") && it.name.endsWith("DemoFlag") })
 }
 
 // Room schema JSON export — the Android half of the Room<->GRDB schema parity oracle (#775).
@@ -303,6 +373,14 @@ dependencies {
     testImplementation("org.xerial:sqlite-jdbc:3.41.2.2") // execute DAO aggregate SQL in plain-JVM tests
     testImplementation("androidx.room:room-testing:$roomVersion") // create a prior DB from exported schemas
     testImplementation("org.robolectric:robolectric:4.13") // run the real Room open/migration in Linux CI (#1803)
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0") // Sage provider responses on localhost (R10c)
+    // B-02 (P1-3): Roborazzi screenshot tests for the Ridge components only, on Robolectric native graphics.
+    // Library only (no Gradle plugin); record with -Proborazzi.record=true, compare by default.
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.20.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.20.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.20.0")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

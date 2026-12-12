@@ -24,6 +24,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +47,7 @@ const val JOURNAL_DEVICE_ID = "noop-journal"
 
 /** Starter behaviour catalog (mirrors WHOOP's most popular journal questions, full-question
  *  phrasing matching the export style). Question strings are opaque exact-match labels to the
- *  effects engine, so imported question strings lead the catalog resolution.
+ *  effects engine, so imported question strings always take precedence (mergeJournalCatalog).
  *  They are DATA, not UI literals, stored verbatim in the journal table and never localised.
  *  Mirrors macOS JournalCatalogStore.starterQuestions value-for-value. */
 val STARTER_JOURNAL_QUESTIONS: List<String> = listOf(
@@ -87,6 +89,28 @@ internal fun normJournalKey(s: String): String =
             }
         }
     }.trim().lowercase()
+
+/** Catalog = imported questions (exact strings → logged days join imported history), then starter
+ *  defaults, then user customs. Case-insensitive dedupe, first casing wins, with `hidden` questions
+ *  (starter/imported ones the user removed) filtered out. */
+internal fun mergeJournalCatalog(
+    imported: List<String>,
+    custom: List<String>,
+    hidden: List<String> = emptyList(),
+    starter: List<String> = STARTER_JOURNAL_QUESTIONS,
+): List<String> {
+    val hiddenSet = hidden.map { normJournalKey(it) }.toHashSet()
+    val out = ArrayList<String>()
+    val seen = HashSet<String>()
+    for (q in imported + starter + custom) {
+        // Display text trims surrounding whitespace; the dedup key normalises ALL whitespace (see
+        // normJournalKey) so an imported "…magnesium?\n" folds onto the starter (#224).
+        val t = q.trim()
+        val key = normJournalKey(q)
+        if (t.isNotEmpty() && key !in hiddenSet && seen.add(key)) out.add(t)
+    }
+    return out
+}
 
 /** Union of imported + native entries; on a (day, question) collision the NATIVE row wins (the
  *  in-app answer is the user's most recent explicit action and stays editable). */
@@ -187,11 +211,11 @@ fun JournalLogCard(
         // Header: title/overline on the left, the Tomorrow/Today/Yesterday toggle (or Edit/Done) on the right.
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Overline("Log")
+                if (ridgeShell) com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.jr_ridge_log)) else Overline("Log")
                 Text(
                     uiString(R.string.l10n_journal_log_journal_57d7f743),
-                    style = NoopType.title2,
-                    color = Palette.textPrimary,
+                    style = if (ridgeShell) RidgeType.titleSm.copy(fontSize = 24.sp, lineHeight = 28.sp) else NoopType.title2,
+                    color = if (ridgeShell) Ridge.ink else Palette.textPrimary,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -207,7 +231,10 @@ fun JournalLogCard(
         // recent day can be backfilled (was Yesterday/Today/Tomorrow only). Chronological left→right
         // (oldest → Tomorrow, #443); auto-scrolls to the selected day, so a deep-link from the Today
         // journal widget lands on that day's chip. Only when not editing.
-        if (!editing) {
+        if (!editing && ridgeShell) {
+            // B2 Hub2b (Journal.dc.html): one pill, ‹ day ›. Back as far as the backfill window; the next arrow stops at today.
+            RidgeJournalDayPill(dayOffset, onDayOffset)
+        } else if (!editing) {
             val dayOffsets = remember { (JOURNAL_BACKFILL_DAYS.toLong() downTo -1L).toList() }
             val dayListState = rememberLazyListState()
             LaunchedEffect(dayOffset) {
@@ -577,3 +604,28 @@ private fun journalFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = Palette.surfaceInset,
     disabledContainerColor = Palette.surfaceInset,
 )
+
+
+/** The board's day control: a pill with ‹ and › around the day's name; › is disabled on today. */
+@Composable
+private fun RidgeJournalDayPill(dayOffset: Long, onDayOffset: (Long) -> Unit) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(Ridge.radiusPill)
+    val offset = dayOffset.coerceIn(0L, JOURNAL_BACKFILL_DAYS.toLong())
+    androidx.compose.foundation.layout.Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Ridge.glassFill)
+            .border(1.dp, Ridge.glassStroke, shape)
+            .padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.IconButton(onClick = { onDayOffset((offset + 1).coerceAtMost(JOURNAL_BACKFILL_DAYS.toLong())) }, modifier = Modifier.size(40.dp), enabled = offset < JOURNAL_BACKFILL_DAYS) {
+            androidx.compose.material3.Icon(com.noop.ui.ridge.RidgeIcons.back, contentDescription = stringResource(R.string.jr_ridge_prev_day), tint = Ridge.ink, modifier = Modifier.size(18.dp))
+        }
+        Text(journalDayChipLabel(offset), style = RidgeType.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontSize = 15.sp), color = Ridge.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f))
+        androidx.compose.material3.IconButton(onClick = { onDayOffset((offset - 1).coerceAtLeast(0L)) }, modifier = Modifier.size(40.dp), enabled = offset > 0) {
+            androidx.compose.material3.Icon(com.noop.ui.ridge.RidgeIcons.chevronRight, contentDescription = stringResource(R.string.jr_ridge_next_day), tint = if (offset > 0) Ridge.ink else Ridge.inkSubtle, modifier = Modifier.size(18.dp))
+        }
+    }
+}

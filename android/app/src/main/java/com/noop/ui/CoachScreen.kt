@@ -1,6 +1,12 @@
 package com.noop.ui
 
 import com.noop.R
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
@@ -42,6 +47,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.ui.res.stringArrayResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,6 +107,32 @@ fun CoachScreen(vm: CoachViewModel = viewModel(), onOpenSettings: () -> Unit = {
     val showDayCycleBackground = remember { NoopPrefs.showDayCycleBackground(context) }
     val skyBehindCards = remember { NoopPrefs.skyBehindCards(context) }
 
+    // I-04 (R10a): once a provider is connected, Sage is a fixed page under Ridge: backdrop, title, a conversation that
+    // scrolls by itself and a composer pinned above the bottom bar. Setup keeps the scrolling scaffold.
+    if (ridgeShell && configured) {
+        // BS-x2-3 item 13: the activity has no softInputMode, so Android PANS the whole window up to reveal the focused
+        // field while the composer's imePadding ALSO lifts it - applied twice, which pushed the header and answer under
+        // the status bar and left a gap above the keyboard. While Sage is open, resize instead (no pan) so imePadding
+        // is the only adjustment; the previous mode comes back when Sage closes.
+        val activity = context as? android.app.Activity
+        androidx.compose.runtime.DisposableEffect(activity) {
+            val window = activity?.window
+            val previous = window?.attributes?.softInputMode
+            window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            onDispose { if (window != null && previous != null) window.setSoftInputMode(previous) }
+        }
+        Box(Modifier.fillMaxSize().background(pageCanvas)) {
+            ridgeToolBackdropOr(screenBackdropSlot(showDayCycleBackground, skyBehindCards))?.invoke()
+            Column(
+                Modifier.fillMaxSize().pageStatusBarPadding().padding(horizontal = 20.dp).padding(top = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                RidgeSageHeader(vm = vm, onOpenSettings = onOpenSettings)
+                CoachChat(vm = vm, onOpenSettings = onOpenSettings, pinned = true)
+            }
+        }
+        return
+    }
     ScreenScaffold(
         title = uiString(R.string.l10n_coach_screen_coach_b32c9ad3),
         subtitle = "Ask about your recovery, strain, sleep and HRV, grounded in your own numbers.",
@@ -116,6 +154,79 @@ fun CoachScreen(vm: CoachViewModel = viewModel(), onOpenSettings: () -> Unit = {
 
 // MARK: - Setup (no key saved)
 
+/** The board's provider choice under Ridge (Coach.dc.html): a 2 × 2 grid of glass tiles, name over its default model. */
+@Composable
+private fun ProviderTiles(current: AiProvider, onSelect: (AiProvider) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AiProvider.entries.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { p ->
+                    val on = p == current
+                    val shape = RoundedCornerShape(16.dp)
+                    Column(
+                        Modifier.weight(1f).heightIn(min = 64.dp).clip(shape)
+                            .background(if (on) Ridge.brand.copy(alpha = 0.12f) else Ridge.glassFill)
+                            .border(1.dp, if (on) Ridge.brand else Ridge.glassStroke, shape)
+                            .clickable { onSelect(p) }
+                            .semantics { selected = on }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(p.displayName, style = RidgeType.listTitle, color = Ridge.ink, maxLines = 1)
+                        if (p.defaultModel.isNotBlank()) {
+                            // Shrinks to one line: the pinned Gemini id ("gemini-3.5-flash-lite") is wider than the tile, and
+                            // wrapping broke it mid-word.
+                            AutoSizeValue(p.defaultModel, style = RidgeType.bodySm, color = Ridge.inkMuted, minScale = 0.75f)
+                        }
+                        // Owner (15 Nov 2026): say up front which keys need paid credits, so an OpenAI or Anthropic key with
+                        // no credits doesn't read as Sage being broken.
+                        p.freeTier?.let { free -> ProviderPricePill(free) }
+                    }
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** "Free tier" (mint) or "Paid" (gold) on a provider tile. */
+@Composable
+private fun ProviderPricePill(free: Boolean) {
+    val tint = if (free) Ridge.brand else Ridge.charge
+    Text(
+        stringResource(if (free) R.string.sage_provider_free_tier else R.string.sage_provider_paid),
+        style = RidgeType.eyebrow,
+        color = tint,
+        maxLines = 1,
+        modifier = Modifier
+            .padding(top = 6.dp)
+            .clip(RoundedCornerShape(50))
+            .border(1.dp, tint.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+/** The board's consent tick on setup (I-03), bound to the data-use setting. */
+@Composable
+private fun SetupConsentTick(vm: CoachViewModel) {
+    val context = LocalContext.current
+    val consent by vm.consent.collectAsStateWithLifecycle()
+    Row(
+        Modifier.fillMaxWidth().clickable { vm.setConsent(context, !consent) },
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        androidx.compose.material3.Checkbox(
+            checked = consent,
+            onCheckedChange = { vm.setConsent(context, it) },
+            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                checkedColor = Ridge.brand, checkmarkColor = Ridge.bg000, uncheckedColor = Ridge.inkMuted,
+            ),
+        )
+        Text(stringResource(R.string.sage_setup_consent), style = NoopType.subhead, color = Ridge.ink, modifier = Modifier.padding(top = 12.dp))
+    }
+}
+
 @Composable
 private fun CoachSetup(vm: CoachViewModel) {
     val context = LocalContext.current
@@ -136,13 +247,17 @@ private fun CoachSetup(vm: CoachViewModel) {
     NoopCard(padding = 20.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.Lock, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(18.dp))
-                Text(uiString(R.string.l10n_coach_screen_connect_a_provider_6967f288), style = NoopType.headline, color = Palette.textPrimary)
+                if (ridgeShell) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Ridge.brand, modifier = Modifier.size(22.dp))
+                    Text(uiString(R.string.l10n_coach_screen_connect_a_provider_6967f288), style = RidgeType.titleSm, color = Ridge.ink)
+                } else {
+                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(18.dp))
+                    Text(uiString(R.string.l10n_coach_screen_connect_a_provider_6967f288), style = NoopType.headline, color = Palette.textPrimary)
+                }
             }
             Text(
                 if (isCustom)
-                    "Point the coach at any OpenAI-compatible server: a local model (Ollama, LM " +
-                        "Studio, llama.cpp) keeps everything on your device; an API key is optional."
+                    uiString(R.string.sage_custom_intro)
                 else
                     "Bring your own API key. It is stored encrypted on this device and only used to " +
                         "send your question plus a short summary of your metrics to the provider you pick.",
@@ -152,12 +267,16 @@ private fun CoachSetup(vm: CoachViewModel) {
             // Provider choice.
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Overline("Provider")
-                SegmentedPillControl(
-                    items = AiProvider.entries,
-                    selection = provider,
-                    label = { it.displayName },
-                    onSelect = { vm.selectProvider(context, it) },
-                )
+                if (ridgeShell) {
+                    ProviderTiles(provider) { vm.selectProvider(context, it) }
+                } else {
+                    SegmentedPillControl(
+                        items = AiProvider.entries,
+                        selection = provider,
+                        label = { it.displayName },
+                        onSelect = { vm.selectProvider(context, it) },
+                    )
+                }
             }
 
             // Server URL, Custom (local LLM) only.
@@ -225,6 +344,10 @@ private fun CoachSetup(vm: CoachViewModel) {
                 )
             }
 
+            // I-03 (R10a): what Sage may read is asked here, before the first question, with the board's words. The same
+            // data-use setting as Sage settings' switch; off, Sage answers generally and sends none of your numbers.
+            if (ridgeShell) SetupConsentTick(vm)
+
             // Connect (Custom) / Save key (cloud).
             if (isCustom) {
                 CoachPrimaryButton(
@@ -237,7 +360,7 @@ private fun CoachSetup(vm: CoachViewModel) {
                 )
             } else {
                 CoachPrimaryButton(
-                    label = uiString(R.string.l10n_coach_screen_save_key_f5216b3a),
+                    label = if (ridgeShell) uiString(R.string.l10n_coach_screen_connect_b65463cb) else uiString(R.string.l10n_coach_screen_save_key_f5216b3a),
                     enabled = keyInput.isNotBlank(),
                     onClick = { vm.saveKey(context, keyInput) },
                 )
@@ -266,12 +389,12 @@ private fun CoachSetup(vm: CoachViewModel) {
 // MARK: - Chat (key saved)
 
 @Composable
-private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
+private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit, pinned: Boolean = false) {
     val context = LocalContext.current
     val messages by vm.messages.collectAsStateWithLifecycle()
     val sending by vm.sending.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
-    // Also controls the editor's rejection hint when the wearer opens Update key manually.
+    // Only ever read inside the error branch below — see CoachViewModel.keyRejected.
     val keyRejected by vm.keyRejected.collectAsStateWithLifecycle()
     val provider by vm.provider.collectAsStateWithLifecycle()
     val model by vm.model.collectAsStateWithLifecycle()
@@ -286,7 +409,6 @@ private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
     // half-typed question is not lost while fixing the key, and cleared on save so a secret does not
     // sit in composition state after it has been stored.
     var keyFix by remember { mutableStateOf("") }
-    var showKeyEditor by remember { mutableStateOf(false) }
 
     // Refresh the contextual chips whenever the chat empties (so a fresh sync updates them) and
     // once on first show. Best-effort; the VM falls back to the generic set on any failure.
@@ -313,34 +435,33 @@ private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
     }
 
     // K2 + K5 ordering matters and both gate on an EMPTY transcript, so this is ONE coroutine,
-    // sequential: restore whatever the prior launch persisted FIRST, retire it if it belongs to an
-    // earlier day, THEN surface a brief the scheduled notification already generated (if any) — so K5
-    // never overwrites K2's restore, and never appends a duplicate brief onto a transcript K2 just
-    // repopulated.
+    // sequential: restore whatever the prior launch persisted FIRST, THEN surface a brief the
+    // scheduled notification already generated (if any) — so K5 never overwrites K2's restore, and
+    // never appends a duplicate brief onto a transcript K2 just repopulated.
     LaunchedEffect(Unit) {
         vm.loadPersistedMessagesIfNeeded()
-        // The load runs once per PROCESS, so on a process kept alive overnight it returns without
-        // re-checking the day and leaves yesterday's chat in memory, which K5 then refuses to replace.
-        // Retiring here is what lets today's brief reach the screen at all (#2087).
-        vm.retireStaleConversationIfNeeded()
         // loadBriefSettings is NOT called here any more: it only populates the brief's UI state, which
         // CoachSettingsScreen owns since #2243, and consumeScheduledBriefIfAny reads storage directly.
         vm.consumeScheduledBriefIfAny(context)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    // I-04 (R10a): under Ridge the conversation scrolls on its own and the composer stays pinned above the bottom bar
+    // (and the keyboard), following the newest message; the board's chat layout. v10 scrolled the composer away with it.
+    val transcriptBlock: @Composable ColumnScope.() -> Unit = {
 
         // Active-provider strip. The consent toggle, the coach instructions and the morning brief
         // moved to CoachSettingsScreen (#2243) so this tab is the conversation; what stays is the one
         // line saying which model is answering, and the way through to the rest.
         //
-        // Connection management stays HERE rather than moving with settings. Keeping it on the
-        // conversation screen on both platforms also keeps that one split identical,
+        // Disconnect stays HERE rather than moving with them. It is the only route back to the setup
+        // card, which is the only place a key can be typed (#2206 has the iOS version of this, where
+        // the same control had been placed in a toolbar the tab never renders). Keeping connection
+        // management on the conversation screen on both platforms also keeps that one split identical,
         // which is the part worth keeping identical. The two settings screens do NOT hold the same
         // cards: see CoachSettingsScreen's own note on the two Gemini/signals opt-ins.
-        NoopCard(padding = 14.dp, tint = Palette.chargeColor) {
+        if (!(pinned && ridgeShell)) NoopCard(padding = 14.dp, tint = Palette.chargeColor) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // The pill takes the flexible space (ellipsizing a long model id); the actions
+                // The pill takes the flexible space (ellipsizing a long model id); the two affordances
                 // keep their intrinsic single-line width so they can never be squeezed into a vertical
                 // stack (#1074).
                 StatePill(
@@ -358,22 +479,6 @@ private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
                         .clip(RoundedCornerShape(50))
                         .liquidPress(settingsInteraction)
                         .clickable(interactionSource = settingsInteraction, indication = null) { onOpenSettings() }
-                        .padding(6.dp)
-                        .size(20.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                val keyInteraction = remember { MutableInteractionSource() }
-                Icon(
-                    Icons.Filled.Edit,
-                    contentDescription = uiString(R.string.coach_key_rejected_action),
-                    tint = Palette.textSecondary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .liquidPress(keyInteraction)
-                        .clickable(interactionSource = keyInteraction, indication = null) {
-                            showKeyEditor = !showKeyEditor
-                            if (!showKeyEditor) keyFix = ""
-                        }
                         .padding(6.dp)
                         .size(20.dp),
                 )
@@ -412,7 +517,25 @@ private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
         }
 
         // Transcript or empty-state with suggested prompts.
-        if (messages.isEmpty()) {
+        if (pinned && ridgeShell) {
+            // B2 Hub2c (Coach.dc.html): a date chip, then "Ask me anything" until there is a conversation.
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    sageDateLabel(), style = TRN_LEGEND, color = Ridge.inkSubtle,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Ridge.radiusPill))
+                        .background(Ridge.glassFill)
+                        .border(1.dp, Ridge.glassStroke, RoundedCornerShape(Ridge.radiusPill))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+        if (messages.isEmpty() && pinned && ridgeShell) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 40.dp, horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.sage_ridge_ask_title), style = RidgeType.titleSm, color = Ridge.ink)
+                Text(stringResource(R.string.sage_ridge_ask_sub), style = TRN_SUB, color = Ridge.inkMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        } else if (messages.isEmpty()) {
             NoopCard(padding = 18.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -427,7 +550,7 @@ private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
                 messages.forEach { msg -> ChatBubble(msg, vm) }
                 if (sending) ThinkingBubble()
                 // K7: follow-up suggestion chips after each assistant reply (when not mid-send).
-                if (!sending && messages.isNotEmpty() && messages.last().role == "assistant") {
+                if (!sending && messages.isNotEmpty() && messages.last().role == "assistant" && !(pinned && ridgeShell)) {
                     SuggestedPrompts(prompts = vm.followUpSuggestions, onPick = { input = it })
                 }
             }
@@ -446,38 +569,60 @@ private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
                 color = Palette.statusCritical,
                 modifier = Modifier.semantics { contentDescription = uiString(R.string.l10n_coach_screen_coach_error_error_ad9c8c46, errorMsg) },
             )
-        }
-        if (keyRejected || showKeyEditor) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (keyRejected) {
+            // A rejected key is the one failure the wearer can act on from here, and the message
+            // already tells them to: "Check the key and try again". Until this, the screen offered
+            // nowhere to check it. The field is rendered INSIDE the error branch, never on its own
+            // flag, so it cannot outlive the message that justifies it.
+            if (keyRejected) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         uiString(R.string.coach_key_rejected_hint),
                         style = NoopType.footnote,
                         color = Palette.textSecondary,
                     )
-                }
-                CoachKeyField(
-                    value = keyFix,
-                    onValueChange = { keyFix = it },
-                    placeholder = uiString(R.string.coach_key_rejected_placeholder, provider.displayName),
-                )
-                CoachPrimaryButton(
-                    label = uiString(R.string.coach_key_rejected_action),
-                    enabled = keyFix.isNotBlank(),
-                    onClick = {
-                        vm.saveKey(context, keyFix)
-                        keyFix = ""
-                        showKeyEditor = false
-                    },
-                )
-                if (showKeyEditor && !keyRejected) {
-                    TextButton(onClick = { showKeyEditor = false; keyFix = "" }) {
-                        Text(stringResource(R.string.l10n_coach_screen_cancel_77dfd213))
-                    }
+                    CoachKeyField(
+                        value = keyFix,
+                        onValueChange = { keyFix = it },
+                        placeholder = uiString(R.string.coach_key_rejected_placeholder, provider.displayName),
+                    )
+                    CoachPrimaryButton(
+                        label = uiString(R.string.coach_key_rejected_action),
+                        enabled = keyFix.isNotBlank(),
+                        onClick = {
+                            vm.saveKey(context, keyFix)
+                            keyFix = ""
+                        },
+                    )
                 }
             }
         }
 
+    }
+    val composerBlock: @Composable ColumnScope.() -> Unit = {
+        if (pinned && ridgeShell && !sending) {
+            // The board's chip row: always above the input, the conversation's follow-ups once Sage has replied.
+            val boardChips = stringArrayResource(R.array.sage_ridge_prompts).toList()
+            val base = if (messages.isNotEmpty() && messages.last().role == "assistant") vm.followUpSuggestions else suggestions
+            val chips = (base + boardChips).distinct().sortedBy { it.length }
+            androidx.compose.foundation.layout.Row(
+                Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                chips.forEach { q ->
+                    Text(
+                        q, style = TRN_LEGEND.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium), color = Ridge.ink, maxLines = 1, softWrap = false,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(Ridge.radiusPill))
+                            .background(Ridge.glassFill)
+                            .border(1.dp, Ridge.glassStroke, RoundedCornerShape(Ridge.radiusPill))
+                            .clickable { input = q }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .semantics { contentDescription = q },
+                    )
+                }
+            }
+        }
         // Input row + Send, a frosted overlay surface so the composer reads as a docked input bar.
         // K4: the mic button (on-device voice input) sits between the text field and Send.
         MicComposerRow(
@@ -528,8 +673,33 @@ private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
             }
         }
 
-        // Privacy note repeated under the input so it's always on screen.
-        PrivacyNote(local = provider == AiProvider.CUSTOM)
+        // The privacy note now lives on the connect page only (owner, BS-x2-3); the chat keeps the composer clean.
+    }
+    if (pinned) {
+        val scroll = androidx.compose.foundation.rememberScrollState()
+        // Keep the latest message in view when the keyboard opens or closes as well as when a message arrives.
+        val imeOpen = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        LaunchedEffect(messages.size, sending, error, imeOpen) { scroll.animateScrollTo(scroll.maxValue) }
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                content = transcriptBlock,
+            )
+            Column(
+                // The tab bar sits under the keyboard while it is open, so its reserved height is dropped then: the
+                // composer rests directly on the keyboard instead of floating a bar's height above it.
+                Modifier.fillMaxWidth().imePadding()
+                    .padding(bottom = if (imeOpen) 12.dp else 12.dp + BottomBarStyleStore.barHeightForContent()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = composerBlock,
+            )
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            transcriptBlock()
+            composerBlock()
+        }
     }
 }
 
@@ -539,18 +709,28 @@ private fun CoachChat(vm: CoachViewModel, onOpenSettings: () -> Unit) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun ChatBubble(msg: ChatMsg, vm: CoachViewModel) {
     val isUser = msg.role == "user"
-    val bubbleShape = RoundedCornerShape(16.dp)
+    // I-04 (R10a): the board's bubbles under Ridge: yours mint with dark ink and a tight bottom-right corner, Sage's glass
+    // with a tight bottom-left corner (Coach.dc.html). v10's tinted pair stays outside Ridge.
+    val bubbleShape = when {
+        !ridgeShell -> RoundedCornerShape(16.dp)
+        isUser -> RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)
+        else -> RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp)
+    }
     val context = LocalContext.current
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
     // K8: long-press popup menu for Copy / Share / Save on assistant replies.
     var showMenu by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
     ) {
         // User bubbles = a brand-green tinted bubble; Coach replies = a frosted Charge-tinted surface
         // so the reply reads as a card in the green Coach world rather than a flat grey box.
-        val bubbleModifier = if (isUser) {
+        val bubbleModifier = if (ridgeShell) {
+            if (isUser) Modifier.clip(bubbleShape).background(Ridge.brand)
+            else Modifier.clip(bubbleShape).background(Ridge.glassFillStrong).border(1.dp, Ridge.glassStroke, bubbleShape)
+        } else if (isUser) {
             Modifier
                 .clip(bubbleShape)
                 .background(Palette.accentMuted)
@@ -562,7 +742,7 @@ private fun ChatBubble(msg: ChatMsg, vm: CoachViewModel) {
         }
         Box(
             modifier = Modifier
-                .widthIn(max = 320.dp)
+                .widthIn(max = if (ridgeShell) 340.dp else 320.dp)
                 .then(bubbleModifier)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 // K8: long-press assistant bubbles to show Copy / Share / Save. User bubbles
@@ -578,12 +758,15 @@ private fun ChatBubble(msg: ChatMsg, vm: CoachViewModel) {
                 ),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Overline(
-                    if (isUser) "You" else "Coach",
-                    color = if (isUser) Palette.accentHover else Palette.textTertiary,
-                )
+                // Under Ridge the side and colour say who is speaking (the board has no label); v10 keeps its overline.
+                if (!ridgeShell) {
+                    Overline(
+                        if (isUser) "You" else uiString(R.string.sage_name),
+                        color = if (isUser) Palette.accentHover else Palette.textTertiary,
+                    )
+                }
                 if (isUser) {
-                    Text(msg.text, style = NoopType.body, color = Palette.textPrimary)
+                    Text(msg.text, style = NoopType.body, color = if (ridgeShell) Ridge.bg000 else Palette.textPrimary)
                 } else {
                     // Render the Coach's Markdown (bold/lists/headings) instead of raw symbols (#149).
                     CoachMarkdown(msg.text, color = Palette.textPrimary)
@@ -609,7 +792,7 @@ private fun ChatBubble(msg: ChatMsg, vm: CoachViewModel) {
                             putExtra(android.content.Intent.EXTRA_TEXT, msg.text)
                         }
                         context.startActivity(
-                            android.content.Intent.createChooser(sendIntent, "Share Coach advice")
+                            android.content.Intent.createChooser(sendIntent, context.getString(R.string.sage_share_title))
                         )
                         showMenu = false
                     },
@@ -623,6 +806,60 @@ private fun ChatBubble(msg: ChatMsg, vm: CoachViewModel) {
                 )
             }
         }
+    }
+    if (ridgeShell && !isUser) {
+        // The board's two quiet actions under Sage's reply; the long-press menu keeps all three.
+        Row(Modifier.padding(start = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(
+                stringResource(R.string.coach_copy_action) to { clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(msg.text)) },
+                stringResource(R.string.coach_save_to_journal) to { vm.saveAdviceToJournal(msg.text) },
+            ).forEach { (label, act) ->
+                Text(
+                    label, style = TRN_LEGEND.copy(fontWeight = FontWeight.SemiBold), color = Ridge.inkSubtle,
+                    modifier = Modifier.clickable(onClick = act).padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+    }
+}
+
+/** "Today · Sun 20 Sep": the board's date chip above the conversation. */
+@Composable
+private fun sageDateLabel(): String {
+    val today = java.time.LocalDate.now()
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.getDefault())
+    return stringResource(R.string.sage_ridge_today, today.format(fmt))
+}
+
+/** The board's Sage header: back, the mark, "Sage" in the serif with the provider line, and a round settings button. */
+@Composable
+private fun RidgeSageHeader(vm: CoachViewModel, onOpenSettings: () -> Unit) {
+    val provider by vm.provider.collectAsStateWithLifecycle()
+    val model by vm.model.collectAsStateWithLifecycle()
+    val back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Ridge.space2)) {
+        com.noop.ui.ridge.RidgeBackButton(uiString(R.string.l10n_onboarding_screen_back_b52b36b7), onClick = { back?.onBackPressed() })
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ridge_sage), contentDescription = null, modifier = Modifier.size(30.dp))
+                Text(uiString(R.string.sage_name), style = RidgeType.titleSm, color = Ridge.ink, modifier = Modifier.semantics { heading() })
+            }
+            Text(
+                uiString(R.string.l10n_coach_screen_provider_displayname_model_8b39f761, provider.displayName, model),
+                style = TRN_LEGEND, color = Ridge.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(Ridge.glassFill)
+                .border(1.dp, Ridge.glassStroke, androidx.compose.foundation.shape.CircleShape)
+                .clickable { onOpenSettings() }
+                .semantics { contentDescription = uiString(R.string.coach_settings) },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.Tune, contentDescription = null, tint = Ridge.ink, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -1073,14 +1310,15 @@ private fun MicButton(
 
 @Composable
 private fun SendButton(enabled: Boolean, sending: Boolean, onClick: () -> Unit) {
-    val bg = if (enabled) Palette.accent else Palette.surfaceInset
+    val bg = if (ridgeShell) (if (enabled) Ridge.brand else Ridge.glassFillStrong) else if (enabled) Palette.accent else Palette.surfaceInset
     val interaction = remember { MutableInteractionSource() }
+    val sendShape = if (ridgeShell) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(14.dp)
     Box(
         modifier = Modifier
-            .size(52.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .size(if (ridgeShell) 48.dp else 52.dp)
+            .clip(sendShape)
             .background(bg)
-            .border(1.dp, if (enabled) Color.Transparent else Palette.hairline, RoundedCornerShape(14.dp))
+            .border(1.dp, if (enabled) Color.Transparent else Palette.hairline, sendShape)
             .let {
                 if (enabled)
                     it
@@ -1113,16 +1351,16 @@ private fun PrivacyNote(local: Boolean = false) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(Icons.Filled.Lock, contentDescription = null, tint = Palette.textTertiary, modifier = Modifier.size(13.dp))
+        // More obvious on the connect page: a green padlock and white text.
+        Icon(Icons.Filled.Lock, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(15.dp))
         Text(
             if (local)
-                "The coach talks only to the server URL you set. Point it at a local model to " +
-                    "keep everything on your device. Nothing is sent until you ask."
+                uiString(R.string.sage_local_footer)
             else
                 "Private by default: only your question and a short metrics summary are sent, " +
                     "and only after you set a key.",
             style = NoopType.footnote,
-            color = Palette.textTertiary,
+            color = Palette.textPrimary,
         )
     }
 }

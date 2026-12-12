@@ -71,6 +71,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // SQ3-1: edge to edge with no system scrim. From Android 10 the platform paints a translucent scrim behind
+        // the 3-button navigation bar ("contrast enforcement"); with it on, that strip reads as a black band under
+        // the Ridge backdrop. The Ridge tab bar and backdrop sit behind the bar, and the icons stay light on dark.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         // NOTE: `crash` stays RAW here on purpose. acknowledge() fingerprints what it is given, and
         // pendingCrash() fingerprints the stored file — hand it redacted text and the two hashes never
         // match, so the screen would reappear on every launch forever, which is precisely the loop the
@@ -95,6 +101,11 @@ class MainActivity : ComponentActivity() {
         // Demo build only: preload a full synthetic dataset so every screen is populated
         // out of the box (no strap, no import). No-op once seeded; never runs on the full app.
         if (BuildConfig.ENABLE_DEMO) {
+            // B2-3 (D17): the demo wearer is 40, so Baseline's age-dependent cards (body age, VO2 norm band, fitness age)
+            // have something to read. Only when no age was ever entered, so a tester's own entry is never replaced.
+            ProfileStore.from(applicationContext).let { p ->
+                if (!p.ageEntered) p.setDateOfBirth(java.time.LocalDate.now().minusYears(40).minusDays(120))
+            }
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { DemoSeeder.seedIfEmpty(WhoopRepository.from(applicationContext)) }
                 // Also seed a 2nd PAIRED device (Polar H10) so the Devices screen shows WHOOP (Active)
@@ -109,7 +120,12 @@ class MainActivity : ComponentActivity() {
         // requests each permission at the step that explains it, Bluetooth when the Connect step
         // appears, notifications when it enables the background keep-alive, so the OS prompt never
         // lands before the screen that justifies it.
-        if (NoopPrefs.of(this).getBoolean(NoopPrefs.KEY_ONBOARDED, false)) {
+        // R8a (H-02, D-09): and only once the current terms are accepted. A returning user re-prompted for new
+        // terms is asked for nothing until they accept.
+        val launchPrefs = NoopPrefs.of(this)
+        if (launchPrefs.getBoolean(NoopPrefs.KEY_ONBOARDED, false) &&
+            launchPrefs.getString(NoopPrefs.KEY_ACCEPTED_TERMS_VERSION, "") == Terms.CURRENT_VERSION
+        ) {
             requestBlePermissions()
         }
 
@@ -151,11 +167,18 @@ class MainActivity : ComponentActivity() {
         BackgroundImageStore.load(this)
         BottomBarStyleStore.load(this)   // #1836: bottom-bar layout choice, default the shipped slot
 
+        // R7a-2 (A-02): a noop:// link that launched the app, handed to the shell.
+        if (ridgeShell) RidgeDeepLinks.offer(intent?.dataString)
         setContent {
             NoopTheme {
                 NoopRoot()
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (ridgeShell) RidgeDeepLinks.offer(intent.dataString)
     }
 
     /** Request the BLE permissions appropriate to the running OS version. */
@@ -239,8 +262,8 @@ internal fun appLaunchIntent(context: Context): Intent =
 //                                             AND set lastSeen = CURRENT_VERSION, so a brand-new
 //                                             user who just read the expectations doesn't ALSO
 //                                             get the changelog popped at them.
-//   onboarded && lastSeen != CURRENT_VERSION → existing user who updated: show WhatsNewSheet once,
-//                                             over the live AppRoot, until they dismiss it.
+//   onboarded && lastSeen != CURRENT_VERSION → existing user who updated: RS-2c, no pop-up; the Updates
+//                                             inbox item announces it, and lastSeen is recorded silently.
 //
 // SharedPreferences isn't reactive, so each value is read once into a remembered
 // mutableState and writes go through .edit().apply() + a state update to recompose.
@@ -596,7 +619,7 @@ object NoopPrefs {
     /** #103: whether the SpO₂ candidate @82 strap estimate is surfaced in the Blood Oxygen tile.
      *  Default false — the @82 candidate has split cross-device evidence and ships behind a toggle. */
     fun spo2CandidateDisplay(context: Context): Boolean =
-        of(context).getBoolean(KEY_SPO2_CANDIDATE_DISPLAY, false)
+        of(context).getBoolean(KEY_SPO2_CANDIDATE_DISPLAY, false) || com.noop.metrics.MetricsV2.on(com.noop.metrics.V2Change.SPO2_ONE_SOURCE)
 
     /**
      * [spo2CandidateDisplay] as a flow that re-emits when the user changes it.
@@ -617,6 +640,8 @@ object NoopPrefs {
         // something collects, so an Activity passed by a future caller would be held across a rotation.
         // The only caller today already passes an application Context — this makes it not depend on that.
         val prefs = of(context.applicationContext)
+        // BS-x2-2 item 9: with the one-source change on, the estimate is shown whatever the experimental toggle says.
+        val spo2OneSource = com.noop.metrics.MetricsV2.on(com.noop.metrics.V2Change.SPO2_ONE_SOURCE)
         // Strong local for the flow's lifetime: Android holds these listeners WEAKLY, so one referenced
         // only by the register call is collected and silently stops firing (same reason SettingsScreen's
         // experiment listener keeps one).
@@ -624,7 +649,7 @@ object NoopPrefs {
             // `key` is @Nullable on modern SDKs — it arrives null when the whole file is cleared, which
             // reads as "everything changed". The null check is required to compile, not just defensive.
             if (key == null || key == KEY_SPO2_CANDIDATE_DISPLAY) {
-                trySend(changed.getBoolean(KEY_SPO2_CANDIDATE_DISPLAY, false))
+                trySend(changed.getBoolean(KEY_SPO2_CANDIDATE_DISPLAY, false) || spo2OneSource)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -633,7 +658,7 @@ object NoopPrefs {
         // would serve a stale value indefinitely, which is the failure this whole function exists to
         // remove. In this order the same interleaving costs at most a duplicate emit, and
         // `distinctUntilChanged` drops it.
-        trySend(prefs.getBoolean(KEY_SPO2_CANDIDATE_DISPLAY, false))
+        trySend(prefs.getBoolean(KEY_SPO2_CANDIDATE_DISPLAY, false) || spo2OneSource)
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }.distinctUntilChanged()
 
@@ -686,20 +711,6 @@ object NoopPrefs {
 
     fun setOuraOnsetKeying(context: Context, enabled: Boolean) {
         of(context).edit().putBoolean(KEY_OURA_ONSET_KEYING, enabled).apply()
-    }
-
-    /** Oura packed-notification A/B (EXPERIMENTAL, default OFF): send the official app's SetNotification mask
-     *  `1c 01 ff` at the next connect instead of NOOP's `3f`. The ring packs ~10 packets per notification for
-     *  the official app (9x the drain throughput) and NOOP's session never gets that shape; the mask is the
-     *  first candidate switch (OURA_PROTOCOL.md s2.3). Read once per connect, so turning it off restores `3f`
-     *  on the next session — nothing persists on the ring. Twin of iOS AppModel.ouraNotifyMaskFullKey. */
-    const val KEY_OURA_NOTIFY_MASK_FULL = "noop.ouraNotifyMaskFull"
-
-    fun ouraNotifyMaskFull(context: Context): Boolean =
-        of(context).getBoolean(KEY_OURA_NOTIFY_MASK_FULL, false)
-
-    fun setOuraNotifyMaskFull(context: Context, enabled: Boolean) {
-        of(context).edit().putBoolean(KEY_OURA_NOTIFY_MASK_FULL, enabled).apply()
     }
 
     /** #1121: whether the opt-in "detailed capture" rolling strap-log file is on. Persisted so capture
@@ -1115,12 +1126,13 @@ object NoopPrefs {
      *  one stored value would drive two opposite looks. Two unrelated meanings on one setting, and a future
      *  divergence on either platform silently wrong.
      *
-     *  Defaults to the rings, which is what #2311 shipped; the vessels stay available for anyone who
-     *  preferred them. */
+     *  Defaults to the vessels since the glass Today redesign (docs/assets/noop_UI_x2.png), which draws
+     *  the Charge / Effort / Rest scores as liquid orbs. #2311 had shipped the rings as the default; they
+     *  stay available for anyone who prefers them, and an explicit choice either way is kept. */
     const val KEY_TODAY_RING_GAUGES = "noop.todayRingGauges"
 
     fun todayRingGauges(context: Context): Boolean =
-        of(context).getBoolean(KEY_TODAY_RING_GAUGES, true)
+        of(context).getBoolean(KEY_TODAY_RING_GAUGES, false)
 
     fun setTodayRingGauges(context: Context, enabled: Boolean) {
         of(context).edit().putBoolean(KEY_TODAY_RING_GAUGES, enabled).apply()
@@ -1234,24 +1246,6 @@ object NoopPrefs {
         of(context).edit().putString(KEY_ILLNESS_LAST_NOTIFIED_DAY, day).apply()
     }
 
-    /** Whether the illness banner was RAISED at the last evaluation, persisted so the clear-to-raised
-     *  edge survives process death. It used to live only in memory (a service field and a StateFlow
-     *  that starts null), so every cold start re-armed the edge and the once-a-day gate then allowed a
-     *  fresh notification about an alert that had not transitioned at all (#2586). */
-    const val KEY_ILLNESS_WAS_RAISED = "noop.illnessWasRaised"
-
-    /** Null means no evaluable history has established a previous state yet. Treating it as clear
-     *  would invent a transition on upgrade when an existing two-night warning is already raised. */
-    fun illnessWasRaised(context: Context): Boolean? {
-        val prefs = of(context)
-        return if (prefs.contains(KEY_ILLNESS_WAS_RAISED))
-            prefs.getBoolean(KEY_ILLNESS_WAS_RAISED, false) else null
-    }
-
-    fun setIllnessWasRaised(context: Context, raised: Boolean) {
-        of(context).edit().putBoolean(KEY_ILLNESS_WAS_RAISED, raised).apply()
-    }
-
     /** Battery alerts, low (≤15%) + charge-complete (100%) strap notifications (#368, thanks @ujix).
      *  Default ON; gated here and behind the OS notification permission. */
     const val KEY_BATTERY_ALERTS = "noop.batteryAlerts"
@@ -1286,18 +1280,6 @@ object NoopPrefs {
 
     fun setBatteryLowAlerted(context: Context, alerted: Boolean) {
         of(context).edit().putBoolean(KEY_BATTERY_LOW_ALERTED, alerted).apply()
-    }
-
-    /** The banked reading `onStrapNotSeen` last warned about, as its epoch SECONDS (#2556). Keyed on the
-     *  reading rather than a boolean so one stale value cannot re-notify on every app open, while a NEWER
-     *  low reading still counts as a new fact. 0 means never. */
-    const val KEY_BATTERY_STALE_ALERTED_TS = "noop.batteryStaleAlertedTs"
-
-    fun batteryStaleAlertedTs(context: Context): Long? =
-        of(context).getLong(KEY_BATTERY_STALE_ALERTED_TS, 0L).takeIf { it > 0L }
-
-    fun setBatteryStaleAlertedTs(context: Context, ts: Long) {
-        of(context).edit().putLong(KEY_BATTERY_STALE_ALERTED_TS, ts).apply()
     }
 
     fun batteryFullAlerted(context: Context): Boolean =
@@ -1442,16 +1424,6 @@ object NoopPrefs {
         of(context).edit().putBoolean(KEY_EFFORT_RESCORE_DONE, true).apply()
     }
 
-    /** Full-history sleep wear repair is marked only after the source rescore returns successfully. */
-    const val KEY_SLEEP_WEAR_RESCORE_DONE = "intelligence.sleepWearRescore.v1.done"
-
-    fun sleepWearRescoreDone(context: Context): Boolean =
-        of(context).getBoolean(KEY_SLEEP_WEAR_RESCORE_DONE, false)
-
-    fun setSleepWearRescoreDone(context: Context) {
-        of(context).edit().putBoolean(KEY_SLEEP_WEAR_RESCORE_DONE, true).apply()
-    }
-
     /** Whether the one-shot #547 implausible-timestamp heal has run. Set true once it completes so the
      *  on-upgrade purge of bad-strap-clock rows (far-past / future-dated) never re-runs. Re-running is
      *  harmless (the deletes are idempotent), but the flag avoids the work on every launch. */
@@ -1519,18 +1491,6 @@ object NoopPrefs {
      *  than writing to a key that belongs to no device. */
     fun setLastSyncAtFor(context: Context, peripheralId: String?, epochSec: Long) {
         val key = com.noop.ble.lastSyncPrefKey(peripheralId) ?: return
-        of(context).edit().putLong(key, epochSec).apply()
-    }
-
-    /** This strap's own newest banked-record timestamp, keyed by BLE address — see
-     *  [com.noop.ble.strapClockPrefKey]. 0 when this strap has never reported a range. */
-    fun strapNewestRecordTsFor(context: Context, peripheralId: String?): Long =
-        com.noop.ble.strapClockPrefKey(peripheralId)?.let { of(context).getLong(it, 0L) } ?: 0L
-
-    /** Stamp a range reply against the strap that sent it. A blank address writes nothing rather than
-     *  writing to a key that belongs to no device. */
-    fun setStrapNewestRecordTsFor(context: Context, peripheralId: String?, epochSec: Long) {
-        val key = com.noop.ble.strapClockPrefKey(peripheralId) ?: return
         of(context).edit().putLong(key, epochSec).apply()
     }
 
@@ -1635,20 +1595,27 @@ fun NoopRoot() {
     var acceptedTerms by remember {
         mutableStateOf(prefs.getString(NoopPrefs.KEY_ACCEPTED_TERMS_VERSION, "") ?: "")
     }
-    if (acceptedTerms != Terms.CURRENT_VERSION) {
-        TermsGateScreen(onAccept = {
-            prefs.edit()
-                .putString(NoopPrefs.KEY_ACCEPTED_TERMS_VERSION, Terms.CURRENT_VERSION)
-                .putString(NoopPrefs.KEY_ACCEPTED_TERMS_AT, java.time.Instant.now().toString())
-                .apply()
-            acceptedTerms = Terms.CURRENT_VERSION
-        })
+    val acceptTerms = {
+        prefs.edit()
+            .putString(NoopPrefs.KEY_ACCEPTED_TERMS_VERSION, Terms.CURRENT_VERSION)
+            .putString(NoopPrefs.KEY_ACCEPTED_TERMS_AT, java.time.Instant.now().toString())
+            .apply()
+        acceptedTerms = Terms.CURRENT_VERSION
+    }
+    // The backup import progress, over whichever screen started the import (and over the setup wizard).
+    BackupImportHost()
+    // R8a (H-02): under the Ridge shell a first run takes the terms inside the wizard, after its content steps and
+    // before any Bluetooth or notification step; a returning user re-prompted for new terms gets the Ridge Terms step.
+    if (acceptedTerms != Terms.CURRENT_VERSION && !(ridgeShell && !onboarded)) {
+        if (ridgeShell) RidgeTermsGate(onAccept = acceptTerms) else TermsGateScreen(onAccept = acceptTerms)
         return
     }
 
     if (!onboarded) {
         OnboardingScreen(
             viewModel = appViewModel,
+            termsAccepted = acceptedTerms == Terms.CURRENT_VERSION,
+            onTermsAccepted = acceptTerms,
             onFinished = {
                 // A brand-new user just saw the expectations in onboarding, don't also pop the
                 // changelog at them; mark them current (mirrors macOS ContentView onFinished).
@@ -1663,30 +1630,15 @@ fun NoopRoot() {
         return
     }
 
-    // Existing, onboarded user: render the app, and if they've updated since last launch
-    // (stored version behind current), show "What's New" once over the top.
+    // Existing, onboarded user: render the app. RS-2c: no What's New pop-up after an update (owner, 26 Nov). The update is
+    // announced only by its Updates inbox item (UpdateStore.seedWhatsNewIfNeeded, above), which opens What's new on a tap.
+    // The last-seen version is still recorded, so nothing keyed on it re-fires.
     AppRoot(viewModel = appViewModel)
 
-    if (lastSeenChangelog != AppChangelog.CURRENT_VERSION) {
-        Dialog(
-            onDismissRequest = {
-                prefs.edit()
-                    .putString(NoopPrefs.KEY_LAST_SEEN_CHANGELOG, AppChangelog.CURRENT_VERSION)
-                    .apply()
-                lastSeenChangelog = AppChangelog.CURRENT_VERSION
-            },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Surface(modifier = Modifier.fillMaxSize(), color = Palette.surfaceBase) {
-                WhatsNewSheet(
-                    onClose = {
-                        prefs.edit()
-                            .putString(NoopPrefs.KEY_LAST_SEEN_CHANGELOG, AppChangelog.CURRENT_VERSION)
-                            .apply()
-                        lastSeenChangelog = AppChangelog.CURRENT_VERSION
-                    },
-                )
-            }
+    LaunchedEffect(lastSeenChangelog) {
+        if (lastSeenChangelog != AppChangelog.CURRENT_VERSION) {
+            prefs.edit().putString(NoopPrefs.KEY_LAST_SEEN_CHANGELOG, AppChangelog.CURRENT_VERSION).apply()
+            lastSeenChangelog = AppChangelog.CURRENT_VERSION
         }
     }
 }

@@ -33,7 +33,6 @@ import com.noop.data.MetricSeriesRow
 import com.noop.data.SleepSession
 import com.noop.data.WhoopRepository
 import com.noop.data.WorkoutRow
-import com.noop.ui.HealthConnectWeightSync
 import com.noop.ui.NoopPrefs
 import java.time.Instant
 import java.time.LocalDate
@@ -81,8 +80,8 @@ object HealthConnectImporter {
     // Health Connect data is stored under its OWN source ("health-connect"), NOT the shared
     // "apple-health" bucket — otherwise it's mis-attributed to Apple Health in the UI (issue #34).
     // (The recovery/sleep backfill still lands under "my-whoop"; only the external-health aggregates
-    // + workouts carry this source.) Internal so the profile weight sync reads the same bucket.
-    internal const val HC_DEVICE = "health-connect"
+    // + workouts carry this source.)
+    private const val HC_DEVICE = "health-connect"
     private const val HC_WORKOUT_SOURCE = "health-connect"
 
     /** Read window: a wide ~10-year span ending now. Health Connect itself caps retention. */
@@ -168,6 +167,15 @@ object HealthConnectImporter {
      * import the same span.
      */
     private const val HYDRATION_WINDOW_DAYS = 30L
+
+    /** The reason the last import brought nothing (item 17), shown on the Health Connect card. Cleared by a good import. */
+    const val KEY_LAST_MESSAGE = "hc.lastImportMessage"
+
+    /**
+     * Read access to data older than 30 days before the first grant. Without it Health Connect only returns
+     * the last 30 days, so a user whose data predates the grant sees "nothing" for most of the 10-year window.
+     */
+    const val HISTORY_PERMISSION = "android.permission.health.READ_HEALTH_DATA_HISTORY"
 
     /**
      * The selected categories. New installs start with the narrow recovery/wellness group; an
@@ -363,13 +371,20 @@ object HealthConnectImporter {
         // A granted permission can outlive the category selection that originally requested it. Gate
         // on BOTH here so switching a category off stops its reads immediately without requiring the
         // user to visit Android's Health Connect settings and revoke the old grant manually (#645).
+        // BS-x2-3 item 17: what each read did, kept for the diagnostics line and the empty-result message.
+        val readFailures = ArrayList<String>()
+        val recordsByType = LinkedHashMap<String, Int>()
         suspend fun <T : Record> readSelected(
             type: KClass<T>,
             range: TimeRangeFilter = filter,
             onRecord: (T) -> Unit,
         ): Boolean {
             if (type !in selectedRecordTypes) return false
-            return readAll(client, type, range, selfPackage, onRecord)
+            var n = 0
+            val ok = readAll(client, type, range, selfPackage, onFailure = { readFailures.add(it) }) { r -> n++; onRecord(r) }
+            // BS-x2-2 item 17: a per-type tally, so "found nothing" can be told from "the read failed".
+            recordsByType[type.simpleName ?: "?"] = n
+            return ok
         }
 
         // Per-day accumulators. Keyed by "YYYY-MM-DD" (local).
@@ -405,6 +420,8 @@ object HealthConnectImporter {
         // screen (which reads repo.sleepSessions) fell to its empty state. Keep each night's bounds +
         // per-stage minutes here, paired with its wake day for the coveredDays gate at write-out.
         val hcSleepSessions = ArrayList<Pair<String, SleepSession>>()
+        // RS-4a: (time, offset) of each step record, from which the user's past time zones are rebuilt.
+        val zoneObservations = ArrayList<Pair<Long, Int>>()
 
         try {
             // --- Steps ---
@@ -413,6 +430,7 @@ object HealthConnectImporter {
             // dataOrigin package), then take the MAX source per day at write-out, mirroring the de-overlap
             // already shipped on iOS/macOS and the Android XML importer.
             readSelected(StepsRecord::class) { r ->
+                r.startZoneOffset?.let { zoneObservations += r.startTime.epochSecond to it.totalSeconds }
                 val b = bucket(dayOf(r.startTime, r.startZoneOffset))
                 val src = r.metadata.dataOrigin.packageName
                 b.stepsBySource[src] = (b.stepsBySource[src] ?: 0L) + r.count
@@ -734,10 +752,20 @@ object HealthConnectImporter {
             // Stamped on the EMPTY path too, deliberately: "ran and found nothing" and "never ran" are
             // different diagnoses and this is the only line that separates them.
             recordImportRun(context, rows = 0, throughDay = null)
+            val message = HealthConnectState.emptyImportMessage(recordsByType.values.sum(), readFailures)
+            android.util.Log.i(
+                "HealthConnect",
+                "import empty: granted=${granted.count { it in selectedPermissions }}/${selectedPermissions.size} " +
+                    "categories=${effectiveCategories.map { it.name }} records=$recordsByType failures=$readFailures",
+            )
+            prefs(context).edit().putString(KEY_LAST_MESSAGE, message).apply()
             return ImportSummary(
                 source = SOURCE,
                 counts = emptyMap(),
-                message = "No Health Connect data found to import.",
+                message = message,
+                diagnostics = HealthConnectState.diagnosticsLine(
+                    granted.count { it in selectedPermissions }, selectedPermissions.size, recordsByType, readFailures,
+                ),
             )
         }
 
@@ -863,16 +891,6 @@ object HealthConnectImporter {
             return ImportSummary.failure(SOURCE, "Saving Health Connect data failed: ${e.message}")
         }
 
-        // Opt-in profile weight sync. Hooked here rather than at the callers so every entry point
-        // (periodic auto-sync, Data Sources, onboarding) keeps the profile current. Best-effort like the
-        // import stamp below: a profile write must not sink an otherwise good import.
-        try {
-            HealthConnectWeightSync.syncFromRepository(context, repo)
-        } catch (e: Exception) {
-            // Best-effort, but a cancelled import must still stop here rather than carry on.
-            if (e is kotlin.coroutines.cancellation.CancellationException) throw e
-        }
-
         val counts = buildMap {
             if (appleRows.isNotEmpty()) put("appleDaily", appleRows.size)
             if (dailyRows.isNotEmpty()) put("dailyMetric", dailyRows.size)
@@ -894,6 +912,8 @@ object HealthConnectImporter {
         // row counts but nothing about WHEN they last moved. Mirrors the sync.lastWriteOkAt pattern the
         // strap-write path already uses. Best-effort - a stamp failure must not sink a good import.
         recordImportRun(context, rows = total, throughDay = lastDay)
+        com.noop.data.ZoneHistoryStore.setImported(context, com.noop.analytics.ZoneHistory.fromOffsets(zoneObservations))
+        runCatching { prefs(context).edit().remove(KEY_LAST_MESSAGE).apply() }
         return ImportSummary(
             source = SOURCE,
             counts = counts,
@@ -995,6 +1015,7 @@ object HealthConnectImporter {
         type: KClass<T>,
         filter: TimeRangeFilter,
         selfPackage: String = "",
+        onFailure: ((String) -> Unit)? = null,
         onRecord: (T) -> Unit,
     ): Boolean {
         var pageToken: String? = null
@@ -1022,6 +1043,7 @@ object HealthConnectImporter {
             // keep whatever was read, so every other data type still comes in (issue #34). The reads
             // accumulate into shared buckets, so a partial type is simply absent, never corrupt.
             android.util.Log.w("HealthConnect", "read of ${type.simpleName} failed; skipping: ${e.message}")
+            onFailure?.invoke("${type.simpleName}: ${e.javaClass.simpleName} ${e.message}")
             return false
         }
         return true

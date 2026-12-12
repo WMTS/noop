@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -64,6 +65,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -464,6 +472,11 @@ fun BreatheScreen(viewModel: AppViewModel) {
     val skyCtx = androidx.compose.ui.platform.LocalContext.current
     val showDayCycleBackground = remember { NoopPrefs.showDayCycleBackground(skyCtx) }
     val skyBehindCards = remember { NoopPrefs.skyBehindCards(skyCtx) }
+    // B2-Ra BR-1: the board's line under the title. The Ridge tool header ignores `subtitle`, so it goes in its slot.
+    val ridgeSubtitle = stringResource(R.string.breathe_ridge_subtitle)
+    CompositionLocalProvider(
+        LocalRidgeUnderTitle provides { Text(ridgeSubtitle, style = RidgeType.bodySm, color = Ridge.inkMuted) },
+    ) {
     ScreenScaffold(
         title = uiString(R.string.l10n_breathe_screen_breathe_282be568),
         subtitle = "Haptic-paced breathing · find your pace · calm down",
@@ -481,6 +494,8 @@ fun BreatheScreen(viewModel: AppViewModel) {
             items = BreatheMode.entries.toList(),
             selection = mode,
             label = { breatheModeLabel(it) },
+            // B2-Ra BR-2: the board's three equal columns across the page.
+            adaptsToAvailableWidth = ridgeShell,
             onSelect = {
                 if (running) stopSession()
                 mode = it
@@ -491,13 +506,10 @@ fun BreatheScreen(viewModel: AppViewModel) {
         // L3 passive stress check-in card (surfaces when StressOnsetDetector fires).
         StressCheckInCard(
             onBreatheNow = {
-                // Switch to Breathe and start a one-minute session: at the locked resonance pace when the
-                // user has one and keeps "Use my resonance pace" on (as on iOS), else coherence (5.5
-                // br/min), the resonance fallback pace. The felt cue is identical (one buzz in, two out).
+                // Switch to Breathe and start a one-minute session. Coherence (5.5 br/min) is the
+                // resonance fallback pace; the felt cue is identical (one buzz in, two out).
                 mode = BreatheMode.Breathe
-                val useLocked = BiofeedbackPrefs.checkInLockedPace(
-                    BiofeedbackPrefs.useResonancePace(context), lockedBpm) != null
-                pace = if (useLocked) PaceSelection.Resonance else PaceSelection.Catalog("coherence_5_5")
+                pace = PaceSelection.Catalog("coherence_5_5")
                 startSession()
             },
         )
@@ -600,13 +612,23 @@ fun BreatheScreen(viewModel: AppViewModel) {
                         .height(280.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    LiquidVessel(
+                    if (ridgeShell) {
+                        // SQ9 S4: the Ridge glass orb (the Today family) in the Rest liquid; the fill still follows the breath.
+                        LiquidOrb(
+                            fraction = orbProgress.toDouble(),
+                            display = bpm?.toString() ?: "—",
+                            liquid = RidgeLiquid.REST,
+                            diameter = 220.dp,
+                            animated = running,
+                            glass = true,
+                        )
+                    } else LiquidVessel(
                         value = orbProgress.toDouble(),
                         tint = Palette.restBright,
                         animated = running,
                         modifier = Modifier.height(280.dp),
                     )
-                    Column(
+                    if (!ridgeShell) Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.clearAndSetSemantics {},
                     ) {
@@ -620,7 +642,18 @@ fun BreatheScreen(viewModel: AppViewModel) {
                     }
                 }
 
-                Text(
+                if (ridgeShell) {
+                    // B2-Ra BR-6: the board's serif phase line under the orb; the pace description stays below it.
+                    Text(
+                        if (running) phaseWord(phase, phaseLabel) else stringResource(R.string.breathe_ridge_ready),
+                        style = RidgeType.numeralMd, color = Ridge.ink, textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    Text(
+                        selectedTagline(pace, lockedBpm),
+                        style = RidgeType.bodySm, color = Ridge.inkMuted, textAlign = TextAlign.Center,
+                    )
+                } else Text(
                     text = if (running) phaseWord(phase, phaseLabel) else selectedTagline(pace, lockedBpm),
                     style = NoopType.subhead,
                     color = if (running) Palette.restBright else Palette.textSecondary,
@@ -631,7 +664,18 @@ fun BreatheScreen(viewModel: AppViewModel) {
                     BreathProtocolCatalog.pickerProtocols.forEach { add(PaceSelection.Catalog(it.id)) }
                     if (lockedBpm != null) add(PaceSelection.Resonance)
                 }
-                Row(
+                if (ridgeShell) Row(
+                    // B2-Ra BR-4: the board's separate outlined chips, scrolling sideways.
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    availablePaces.forEach { p ->
+                        RidgeProtocolChip(paceSelectionLabel(p), selected = p == pace) {
+                            if (running) stopSession()
+                            pace = p
+                        }
+                    }
+                } else Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
@@ -780,6 +824,26 @@ fun BreatheScreen(viewModel: AppViewModel) {
         CoherenceCard(rmssd)
 
         if (!live.bonded) HapticHint()
+    }
+    }
+}
+
+/** B2-Ra BR-4: one protocol as the board's chip: outlined, mint when selected. */
+@Composable
+private fun RidgeProtocolChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(Ridge.radiusPill)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clip(shape)
+            .background(if (selected) Ridge.brand.copy(alpha = 0.16f) else Ridge.bg000.copy(alpha = 0.4f))
+            .border(1.dp, if (selected) Ridge.brand else Ridge.glassStroke, shape)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = RidgeType.bodySm, color = if (selected) Ridge.brand else Ridge.inkMuted, maxLines = 1)
     }
 }
 
@@ -959,27 +1023,42 @@ private fun ProtocolEduDialog(
 ) {
     val proto = selectedProtocol(pace)
     val copy = proto?.let { breathProtocolCopyIds(it.id) }
+    // B2-Ra BR-16: on the Ridge shell the dialog takes the board's look: the raised Ridge surface, Ridge ink, a serif
+    // protocol name and the caution in the amber box. The content is the same on both shells.
+    val r = ridgeShell
+    val inkPrimary = if (r) Ridge.ink else Palette.textPrimary
+    val inkSecondary = if (r) Ridge.inkMuted else Palette.textSecondary
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(uiString(R.string.l10n_breathe_screen_about_pace_o3p4q5r6), style = NoopType.headline) },
+        containerColor = if (r) Ridge.bg400 else AlertDialogDefaults.containerColor,
+        shape = if (r) RoundedCornerShape(28.dp) else AlertDialogDefaults.shape,
+        title = { Text(uiString(R.string.l10n_breathe_screen_about_pace_o3p4q5r6), style = NoopType.headline, color = inkSecondary) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (proto != null && copy != null) {
-                    Text(uiString(copy.title), style = NoopType.title2, color = Palette.textPrimary)
-                    Text(uiString(copy.subtitle), style = NoopType.subhead, color = Palette.textSecondary)
+                    Text(uiString(copy.title), style = if (r) RidgeType.titleSm else NoopType.title2, color = inkPrimary)
+                    Text(uiString(copy.subtitle), style = NoopType.subhead, color = inkSecondary)
                     if (proto.category == BreathProtocolCategory.PRESENCE) {
-                        Text(uiString(breathPresenceIntroTitleRes()), style = NoopType.headline, color = Palette.textPrimary)
-                        Text(uiString(breathPresenceIntroBodyRes()), style = NoopType.body, color = Palette.textSecondary)
+                        Text(uiString(breathPresenceIntroTitleRes()), style = NoopType.headline, color = inkPrimary)
+                        Text(uiString(breathPresenceIntroBodyRes()), style = NoopType.body, color = inkSecondary)
                     }
-                    Text(uiString(copy.edu), style = NoopType.body, color = Palette.textPrimary)
+                    Text(uiString(copy.edu), style = NoopType.body, color = inkPrimary)
                     copy.sessionHint?.let {
-                        Text(uiString(it), style = NoopType.footnote, color = Palette.textSecondary)
+                        Text(uiString(it), style = NoopType.footnote, color = inkSecondary)
                     }
                     copy.caution?.let {
-                        Text(uiString(it), style = NoopType.footnote, color = Palette.statusWarning)
+                        if (r) Text(
+                            uiString(it), style = NoopType.footnote, color = Ridge.inkMuted,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Ridge.stateLow.copy(alpha = 0.08f))
+                                .border(1.dp, Ridge.stateLow.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) else Text(uiString(it), style = NoopType.footnote, color = Palette.statusWarning)
                     }
                     Text(
                         uiString(R.string.l10n_breathe_screen_disclaimer_w1x2y3z4),
@@ -997,7 +1076,7 @@ private fun ProtocolEduDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(uiString(R.string.l10n_breathe_screen_done_s7t8u9v0))
+                Text(uiString(R.string.l10n_breathe_screen_done_s7t8u9v0), color = if (r) Ridge.brand else Color.Unspecified)
             }
         },
     )
@@ -1181,6 +1260,25 @@ private fun ResonanceMode(
             // Start controls.
             NoopCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // B2-Ra BR-13: the Ridge page leads with the shorter Quick sweep, as the board does.
+                    if (ridgeShell) {
+                        Button(
+                            onClick = { quick = true; result = null; sweeping = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Ridge.brand, contentColor = Ridge.inkOnLiquid),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                            Text(uiString(R.string.l10n_breathe_screen_quick_sweep_7_min_5d58f88d), style = NoopType.headline)
+                        }
+                        OutlinedButton(
+                            onClick = { quick = false; result = null; sweeping = true },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Ridge.brand),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
+                            Text(uiString(R.string.l10n_breathe_screen_full_sweep_13_min_08e01d2c), style = NoopType.body)
+                        }
+                    } else {
                     Button(
                         onClick = { quick = false; result = null; sweeping = true },
                         colors = ButtonDefaults.buttonColors(
@@ -1197,6 +1295,7 @@ private fun ResonanceMode(
                     ) {
                         Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
                         Text(uiString(R.string.l10n_breathe_screen_quick_sweep_7_min_5d58f88d), style = NoopType.body)
+                    }
                     }
                     Text(
                         uiString(R.string.l10n_breathe_screen_sit_still_and_breathe_with_the_b7c53c40),
@@ -1413,7 +1512,37 @@ private fun CalmMode(viewModel: AppViewModel, live: com.noop.ble.LiveState, bpm:
                 }
             }
         } else {
-            NoopCard {
+            if (ridgeShell && canBuzz) NoopCard {
+                // B2-Ra BR-15: with a strap connected, the board's Calm me card: the heart rate in the Effort orb, the
+                // title, then Start beside Test buzz. Without a strap the card below keeps its "connect" note.
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LiquidOrb(
+                        fraction = 0.7, display = bpm?.toString() ?: "—", liquid = RidgeLiquid.EFFORT,
+                        diameter = 140.dp, animated = false, glass = true,
+                    )
+                    Text(uiString(R.string.l10n_breathe_screen_calm_me_3_min_11250c77), style = RidgeType.titleSm, color = Ridge.ink)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = {
+                                startHr = bpm; outcome = null; didNotFall = false; targetBpm = null
+                                running = true
+                            },
+                            enabled = canRun,
+                            colors = ButtonDefaults.buttonColors(containerColor = Ridge.brand, contentColor = Ridge.inkOnLiquid),
+                            modifier = Modifier.weight(1.4f),
+                        ) { Text(stringResource(R.string.breathe_ridge_calm_start), style = NoopType.headline) }
+                        OutlinedButton(
+                            onClick = { viewModel.buzz(loops = 1) },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Ridge.brand),
+                            modifier = Modifier.weight(1f),
+                        ) { Text(uiString(R.string.l10n_breathe_screen_test_buzz_deeab5ae), style = NoopType.body) }
+                    }
+                    if (!canRun) Text(
+                        uiString(R.string.l10n_breathe_screen_waiting_for_a_resting_heart_rate_980cedbf),
+                        style = RidgeType.bodySm, color = Ridge.inkSubtle, textAlign = TextAlign.Center,
+                    )
+                }
+            } else NoopCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {

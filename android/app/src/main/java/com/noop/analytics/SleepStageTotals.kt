@@ -725,6 +725,14 @@ object SleepStageTotals {
         history: List<HistoryBlock>,
         offsetSec: Long,
         minDays: Int = HABITUAL_MIN_DAYS,
+    ): Long? = habitualMidsleepSec(history, LocalClock.fixed(offsetSec), minDays)
+
+    /** RS-4a: as above, with each midpoint read in the offset the user was on at that moment, so the nights before a
+     *  time-zone move keep their own local bedtime. */
+    fun habitualMidsleepSec(
+        history: List<HistoryBlock>,
+        clock: LocalClock,
+        minDays: Int = HABITUAL_MIN_DAYS,
     ): Long? {
         if (history.isEmpty()) return null
         // Longest block per local day (selection-independent). Ties within a day → earlier onset (stable).
@@ -737,7 +745,7 @@ object SleepStageTotals {
         }
         if (longestByDay.size < minDays) return null
         // nil when the resultant vector is degenerate (antipodal/uniform midpoints) — falls back to cold-start.
-        val midSecs = longestByDay.values.map { localSecOfDay(it.midpointSec, offsetSec) }
+        val midSecs = longestByDay.values.map { localSecOfDay(it.midpointSec, clock.offsetAt(it.midpointSec)) }
         return circularMeanSec(midSecs)
     }
 

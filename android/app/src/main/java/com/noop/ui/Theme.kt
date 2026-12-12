@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -41,6 +42,9 @@ import androidx.compose.ui.unit.sp
 // object; nothing existing was removed or renamed. Hex values mirror the macOS/iOS
 // StrandPalette so all three platforms share one visual language.
 
+/** The Ridge shell switch (`BuildConfig.RIDGE_SHELL`, A-01 / B-01); false restores the v10 look. */
+internal val ridgeShell: Boolean get() = com.noop.BuildConfig.RIDGE_SHELL
+
 object Palette {
 
     // The active scheme's tokens — snapshot state, so a flip re-resolves every read below (in
@@ -51,7 +55,8 @@ object Palette {
 
     // Chart style — when CLASSIC, the DATA accessors below return the throwback red→green ramps
     // (light/dark tuned). Reads ChartStylePrefs.style (snapshot state) so a flip re-colours live.
-    val isClassic: Boolean get() = ChartStylePrefs.style == ChartStyle.CLASSIC
+    // Ridge (B-01) has one chart world, so the Classic ramps are off while RIDGE_SHELL is on.
+    val isClassic: Boolean get() = !ridgeShell && ChartStylePrefs.style == ChartStyle.CLASSIC
     private val classic: ClassicRamp get() = if (isLight) ClassicLight else ClassicDark
 
     // Surfaces.
@@ -72,6 +77,13 @@ object Palette {
     // the flip-able text* tokens now (readable on either fill).
     val heroFill get() = active.heroFill
     val heroBorder get() = active.heroBorder
+    // The Today glass surface + serif heading accent (see PaletteTokens).
+    val glassFillTop get() = active.glassFillTop
+    val glassFillBottom get() = active.glassFillBottom
+    val glassRimTop get() = active.glassRimTop
+    val glassRimBottom get() = active.glassRimBottom
+    val headingAccent get() = active.headingAccent
+    val navGlow get() = active.navGlow
     // Light-on-dark text for a GENUINELY-always-dark surface (twin of StrandPalette.onDarkSecondary). The
     // theme-aware hero no longer uses this; kept for any always-dark chrome.
     val onDarkSecondary = Color(0xFFC8CFD8)
@@ -82,25 +94,24 @@ object Palette {
     // Accent — user-selectable chrome anchor (mint default / WHOOP blue / custom). Chrome ONLY; the
     // recovery/strain/sleep DATA worlds are never themed by this. Reads AccentPrefs snapshot state so a
     // change is live. Twin of macOS StrandPalette.accent* branching on AccentColor.
-    val accent get() = when (AccentPrefs.color) {
+    // Ridge (B-01, D-10) fixes the accent to the brand mint: the accent presets are hidden, so a stored
+    // WHOOP-blue or custom choice must not keep tinting the chrome.
+    val accent get() = if (ridgeShell) active.accent else when (AccentPrefs.color) {
         AccentColor.MINT -> active.accent
         AccentColor.WHOOP_BLUE -> if (isLight) Color(0xFF234F9E) else Color(0xFF60A0E0)
         AccentColor.CUSTOM -> AccentColor.parseHex(AccentPrefs.customHex, active.accent)
-        AccentColor.INDIGO -> IndigoTheme.accent(isLight)
     }
-    val accentHover get() = when (AccentPrefs.color) {
+    val accentHover get() = if (ridgeShell) active.accentHover else when (AccentPrefs.color) {
         AccentColor.MINT -> active.accentHover
         AccentColor.WHOOP_BLUE -> if (isLight) Color(0xFF3A6FC0) else Color(0xFF8FBEEC)
         AccentColor.CUSTOM -> AccentColor.lighten(AccentPrefs.customHex)
-        AccentColor.INDIGO -> IndigoTheme.accentHover(isLight)
     }
-    val accentMuted get() = when (AccentPrefs.color) {
+    val accentMuted get() = if (ridgeShell) active.accentMuted else when (AccentPrefs.color) {
         AccentColor.MINT -> active.accentMuted
         AccentColor.WHOOP_BLUE -> (if (isLight) Color(0xFF234F9E) else Color(0xFF60A0E0)).copy(alpha = 0.18f)
         AccentColor.CUSTOM -> AccentColor.parseHex(AccentPrefs.customHex, active.accent).copy(alpha = 0.18f)
-        AccentColor.INDIGO -> IndigoTheme.accent(isLight).copy(alpha = 0.18f)
     }
-    val focusRing get() = if (AccentPrefs.color == AccentColor.MINT) active.focusRing else accent
+    val focusRing get() = if (ridgeShell || AccentPrefs.color == AccentColor.MINT) active.focusRing else accent
     const val disabledOpacity = 0.45f
 
     // Recovery / Charge gradient.
@@ -427,7 +438,6 @@ object Metrics {
     val dialogScrollableMaxHeight = 560.dp
     val divider = 1.dp
     val compactChartHeight = chartHeight - 90.dp
-    val chartAxisLabelWidth = 40.dp
     val selectorTopUp = sectionGap - screenRowSpacing
     val iconButton = 36.dp
     val iconSmall = 18.dp
@@ -520,22 +530,30 @@ object NoopType {
     val tileValueLarge = number(26f)
 
     const val overlineTracking = 1.4f
+
+    /** The bundled DM Serif Display (SIL OFL 1.1, see NOTICE) — the Today screen's display headings. */
+    private val serifDisplay = FontFamily(Font(com.noop.R.font.dm_serif_display, FontWeight.Normal))
+
+    /** Serif display heading — the Today day title and section headings. Slight negative tracking so the
+     *  high-contrast serif sits tight at display sizes. Android-only; the Apple targets keep their type. */
+    fun serifHeading(size: Float) = TextStyle(
+        fontFamily = serifDisplay, fontWeight = FontWeight.Normal, fontSize = size.sp,
+        letterSpacing = (-size * 0.01f).sp,
+    )
 }
 
 // MARK: - Material3 bridge
 
 /** Build the Material3 colour scheme from a token set. Dark/light differ only in the builder used
  *  (which sets sensible defaults for the slots we don't override); the NOOP surfaces are all driven
- *  by `Palette.*` directly, so this only feeds Material components (text fields, switches, etc.).
- *  Resolve chrome accents through Palette too, so these controls honor the live accent preference.
- *  NoopTheme installs [t] as Palette.active before building this scheme. */
-internal fun noopColorScheme(t: PaletteTokens, dark: Boolean): ColorScheme {
+ *  by `Palette.*` directly, so this only feeds Material components (text fields, switches, etc.). */
+private fun noopColorScheme(t: PaletteTokens, dark: Boolean): ColorScheme {
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
-        primary = Palette.accent,
+        primary = t.accent,
         onPrimary = if (dark) t.surfaceBase else t.goldDeepText,
-        primaryContainer = Palette.accentMuted,
-        onPrimaryContainer = if (dark) Palette.accentHover else Palette.accent,
+        primaryContainer = t.accentMuted,
+        onPrimaryContainer = if (dark) t.accentHover else t.accent,
         secondary = t.metricPurple,
         onSecondary = if (dark) t.surfaceBase else Color(0xFFFFFFFF),
         background = t.surfaceBase,
@@ -580,12 +598,17 @@ private val NoopShapes = Shapes(
  */
 @Composable
 fun NoopTheme(content: @Composable () -> Unit) {
-    val dark = when (AppearancePrefs.mode) {
+    // Ridge (B-01, D-10): dark only, on the Ridge tokens, whatever the stored appearance choice.
+    val dark = if (ridgeShell) true else when (AppearancePrefs.mode) {
         AppearanceMode.LIGHT -> false
         AppearanceMode.DARK -> true
         AppearanceMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val tokens = if (dark) DarkTokens else LightTokens
+    val tokens = when {
+        ridgeShell -> RidgeTokens
+        dark -> DarkTokens
+        else -> LightTokens
+    }
     if (Palette.active !== tokens) Palette.active = tokens
 
     // Status-/nav-bar icon appearance: light icons on the dark theme, dark icons on the warm-paper

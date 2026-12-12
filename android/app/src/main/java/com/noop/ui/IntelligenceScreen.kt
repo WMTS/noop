@@ -3,6 +3,14 @@ package com.noop.ui
 import com.noop.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +26,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +60,7 @@ import kotlin.math.roundToInt
  * surfacing real data with an honest note, never a fabricated score.
  */
 @Composable
-fun IntelligenceScreen(vm: AppViewModel) {
+fun IntelligenceScreen(vm: AppViewModel, ridgeHeader: (@Composable () -> Unit)? = null) {
     val days by vm.recentDays.collectAsStateWithLifecycle()
     // PERF (#scroll-jank): the BLE live state ticks ~1Hz. This screen reads `live` ONLY for the
     // "syncing history" note (backfilling + the chunk count), so reading the whole `live` object at
@@ -76,19 +85,24 @@ fun IntelligenceScreen(vm: AppViewModel) {
     // Evening forecast of tomorrow-morning Charge from tonight's known levers. `days` is
     // already OLDEST→NEWEST (what the forecaster wants); today's Effort is the newest day.
     // null (and the card hidden) until there are enough scored nights to anchor honestly.
-    val forecast = remember(days) {
+    // SQ9 S3 (the board's "If I sleep"): the forecast defaults to the typical sleep, as before; a chosen length (null =
+    // typical) re-runs the same forecaster with that many hours, so only the user's pick moves the number.
+    val typicalSleepHours = remember(days) {
+        val sleeps = days.mapNotNull { it.totalSleepMin }
+        if (sleeps.isEmpty()) RecoveryForecaster.defaultNeedHours else (sleeps.sum() / sleeps.size) / 60.0
+    }
+    var chosenSleepHours by remember { mutableStateOf<Double?>(null) }
+    val forecast = remember(days, chosenSleepHours, typicalSleepHours) {
         val charge = days.mapNotNull { it.recovery }
         val effort = days.mapNotNull { it.strain }
-        val sleeps = days.mapNotNull { it.totalSleepMin }
-        val plannedHours = if (sleeps.isEmpty()) RecoveryForecaster.defaultNeedHours
-            else (sleeps.sum() / sleeps.size) / 60.0
         RecoveryForecaster.forecast(
             recentCharge = charge,
             recentEffort = effort,
             todayEffort = ordered.firstOrNull()?.strain,
-            plannedSleepHours = plannedHours,
+            plannedSleepHours = chosenSleepHours ?: typicalSleepHours,
         )
     }
+    val sleepOptions = remember(typicalSleepHours) { sleepScenarioHours(typicalSleepHours) }
 
     // Range + filtered day list are hoisted ABOVE the lazy scaffold: these are @Composable
     // state hooks (remember), which can't run inside the LazyListScope content lambda. The
@@ -101,11 +115,70 @@ fun IntelligenceScreen(vm: AppViewModel) {
         ordered.filter { it.day >= cutoff }
     }
 
+    // R7b-1 (G-02): under the Ridge shell this screen is one mode of the Insights page: the shared header, Ridge
+    // glass cards, the page backdrop.
+    CompositionLocalProvider(LocalGlassCards provides (ridgeHeader != null)) {
     LazyScreenScaffold(
-        title = uiString(R.string.l10n_intelligence_screen_intelligence_c698f940),
-        subtitle = "Charge, effort and rest - scored with the model, explained in plain terms.",
+        topBackground = if (ridgeHeader != null) screenBackdropSlot(NoopPrefs.showDayCycleBackground(LocalContext.current), false) else null,
+
+        title = if (ridgeHeader != null) null else uiString(R.string.l10n_intelligence_screen_intelligence_c698f940),
+        subtitle = if (ridgeHeader != null) null else "Charge, effort and rest - scored with the model, explained in plain terms.",
     ) {
-        item { forecast?.let { ForecastCard(it) } }
+        ridgeHeader?.let { h -> item { h() } }
+        if (ridgeHeader != null) {
+            // B2 Hub2a: the board's Intelligence (Insights.dc.html): one forecast card, a plain "How this works" card, the
+            // Charge model weights, then "By day" as one card of rows.
+            forecast?.let { f ->
+                item {
+                    RidgeForecastCard(f, sleepOptions, chosenSleepHours ?: sleepOptions.typical) { h ->
+                        chosenSleepHours = if (h == sleepOptions.typical) null else h
+                    }
+                }
+            }
+            item { com.noop.ui.RidgeAboutCard(stringResource(R.string.intel_ridge_how), stringResource(R.string.intel_ridge_how_body, UnitFormatter.effortScaleMax(effortScale))) }
+            item { RidgeWeightsCard(effortScale) }
+            if (ordered.isEmpty()) {
+                item {
+                    if (backfillNote != null) SyncingHistoryNote(chunks = backfillNote!!)
+                    EmptyNote()
+                }
+            } else {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.intel_ridge_recent))
+                                Text(stringResource(R.string.intel_ridge_by_day), style = RidgeType.titleSm.copy(fontSize = 24.sp, lineHeight = 28.sp), color = Ridge.ink)
+                            }
+                            Text(uiPlural(R.plurals.intelligence_days_count, filtered.size, filtered.size), style = TRN_LEGEND, color = Ridge.inkMuted)
+                        }
+                        Box(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            com.noop.ui.ridge.RidgeSegmentedPills(
+                                items = IntelRange.entries.toList(), selected = range, onSelect = { range = it },
+                                label = { it.label }, fill = false,
+                            )
+                        }
+                    }
+                }
+                if (filtered.isEmpty()) {
+                    item { RidgeDayNote(uiString(R.string.l10n_intelligence_screen_no_scored_days_in_this_window_03f1165b)) }
+                } else {
+                    // One card per week of rows, built lazily, so a long history is never composed at once.
+                    itemsIndexed(filtered.chunked(7), key = { _, week -> week.first().day }) { _, week ->
+                        RidgeDayCard(week, effortScale)
+                    }
+                }
+            }
+            return@LazyScreenScaffold
+        }
+        item {
+            forecast?.let {
+                ForecastCard(
+                    it, sleepOptions = sleepOptions, chosenHours = chosenSleepHours ?: sleepOptions.typical,
+                    onChoose = { h -> chosenSleepHours = if (h == sleepOptions.typical) null else h },
+                )
+            }
+        }
         item { ExplainerCard(effortScale) }
         item { ModelBreakdownCard(effortScale) }
 
@@ -162,6 +235,7 @@ fun IntelligenceScreen(vm: AppViewModel) {
             }
         }
     }
+    }
 }
 
 // MARK: - Tomorrow's Charge forecast hero (ported from IntelligenceView.forecastCard)
@@ -175,7 +249,8 @@ fun IntelligenceScreen(vm: AppViewModel) {
 // from tomorrow's HRV. The number, band and copy are unchanged.
 
 @Composable
-private fun ForecastCard(f: RecoveryForecast) {
+private fun ForecastCard(f: RecoveryForecast, sleepOptions: SleepScenarios, chosenHours: Double, onChoose: (Double) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val charge = f.charge.roundToInt()
     val band = f.band.roundToInt()
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
@@ -187,7 +262,18 @@ private fun ForecastCard(f: RecoveryForecast) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    GlowRing(
+                    // SQ9 S3: the same gauge Today's hero draws (HeroScoreVessel): the Ridge LiquidOrb, glass style, filled to the
+                    // forecast in the Charge liquid; the ring only when the "ring gauges" setting is on, as on Today.
+                    val ringGauges = remember { NoopPrefs.todayRingGauges(context) }
+                    if (ridgeShell && !ringGauges) {
+                        LiquidOrb(
+                            fraction = (f.charge / 100.0).coerceIn(0.0, 1.0),
+                            display = charge.toString(),
+                            liquid = RidgeLiquid.CHARGE,
+                            diameter = 168.dp,
+                            glass = true,
+                        )
+                    } else GlowRing(
                         fraction = (f.charge / 100.0).coerceIn(0.0, 1.0).toFloat(),
                         value = f.charge,
                         color = Palette.recoveryColor(f.charge),
@@ -207,17 +293,33 @@ private fun ForecastCard(f: RecoveryForecast) {
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Overline(stringResource(R.string.intelligence_if_i_sleep))
+                    if (ridgeShell) {
+                        com.noop.ui.ridge.RidgeSegmentedPills(
+                            items = sleepOptions.hours, selected = chosenHours, onSelect = onChoose,
+                            label = { sleepHoursLabel(it) }, fill = true,
+                        )
+                    } else {
+                        SegmentedPillControl(
+                            items = sleepOptions.hours, selection = chosenHours, label = { sleepHoursLabel(it) }, onSelect = onChoose,
+                        )
+                    }
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        uiString(R.string.l10n_intelligence_screen_you_ll_likely_wake_around_charge_ed3abe2e, charge, band, sleepHoursLabel(f.plannedSleepHours)),
+                        // R9d: one sentence per language. Gluing English "8h tonight." to a translated fragment
+                        // dropped the space ("about8h") and left the Chinese sentence trailing English.
+                        uiString(R.string.intelligence_forecast_sentence, charge, band, sleepHoursLabel(f.plannedSleepHours)),
                         style = NoopType.subhead,
                         color = Palette.textSecondary,
                     )
                     Text(
-                        uiString(R.string.l10n_intelligence_screen_estimate_from_today_s_effort_your_667d7560, f.nights),
+                        // R9d: one sentence per language (the fragment + English read "14-nightrecovery").
+                        uiString(R.string.intelligence_forecast_footnote, f.nights),
                         style = NoopType.footnote,
                         color = Palette.textTertiary,
                     )
@@ -225,6 +327,15 @@ private fun ForecastCard(f: RecoveryForecast) {
             }
         }
     }
+}
+
+/** The sleep lengths the forecast can be asked about: [hours] ascending, always including the [typical] length. */
+internal data class SleepScenarios(val typical: Double, val hours: List<Double>)
+
+/** 6 h, 7 h, 8 h and 9 h plus the typical sleep (rounded to the nearest 30 min), sorted and without a repeat. */
+internal fun sleepScenarioHours(typicalHours: Double): SleepScenarios {
+    val typical = (typicalHours * 2).roundToInt() / 2.0
+    return SleepScenarios(typical, (listOf(6.0, 7.0, 8.0, 9.0) + typical).distinct().sorted())
 }
 
 /** "~7h" / "~7h 30m" for the planned-sleep assumption (rounded to the nearest 30 min). */
@@ -254,7 +365,12 @@ private fun ExplainerCard(effortScale: EffortScale) {
                 Text(uiString(R.string.l10n_intelligence_screen_how_this_works_b895a8c3), style = NoopType.headline, color = Palette.textPrimary)
             }
             Text(
-                uiString(R.string.l10n_intelligence_screen_charge_weighs_your_heart_rate_variability_026745e6, UnitFormatter.effortScaleMax(effortScale)),
+                uiString(R.string.l10n_intelligence_screen_charge_weighs_your_heart_rate_variability_026745e6) +
+                    " (~55%), resting heart rate (~20%), rest quality (~15%), respiration (~5%) " +
+                    "and skin-temperature deviation (~5%). Effort is a 0 - ${UnitFormatter.effortScaleMax(effortScale)} " +
+                    "cardiovascular load from time spent in each heart-rate zone. Rest is staged " +
+                    "from movement and heart rate. The full on-device recompute from the strap's raw " +
+                    "streams is a later port; the scores below are read from each day's cached metrics.",
                 style = NoopType.subhead,
                 color = Palette.textSecondary,
             )
@@ -278,7 +394,12 @@ private fun EmptyNote() {
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                uiString(R.string.l10n_intelligence_screen_no_scored_days_yet_sync_your_cdd47684),
+                uiString(R.string.l10n_intelligence_screen_no_scored_days_yet_sync_your_cdd47684) +
+                    " scored once a day's data is in. Charge needs about four nights of sleep to learn your " +
+                    "baseline (you'll see \"Calibrating\" until then), and keeps sharpening over your first " +
+                    "couple of weeks. On a WHOOP 5 or MG the strap banks little history, so that night count " +
+                    "can climb slowly or sit at 0 of 4 until you have worn it across a few nights. That's " +
+                    "its sync limit, not a fault. Import your WHOOP export to skip the wait.",
                 style = NoopType.subhead,
                 color = Palette.textSecondary,
             )
@@ -400,7 +521,8 @@ private fun DayCard(d: DailyMetric, effortScale: EffortScale) {
                     Modifier.weight(1f),
                 )
                 DayStat(
-                    "Rest",
+                    // R9d: this column is time asleep, not the Rest score, so it is labelled Sleep.
+                    uiString(R.string.nav_sleep),
                     sleepValue(d.totalSleepMin),
                     Palette.restColor,
                     Modifier.weight(1f),
@@ -501,5 +623,147 @@ private fun prettyDay(day: String): String {
         "$dow $da $month"
     } catch (_: Exception) {
         day
+    }
+}
+
+
+// MARK: - Ridge Intelligence (B2 Hub2a)
+
+/** One gold-bordered card: the title, the Estimate chip, a 110 dp Charge orb beside the sentence, "If I sleep", the footnote. */
+@Composable
+private fun RidgeForecastCard(f: RecoveryForecast, sleepOptions: SleepScenarios, chosenHours: Double, onChoose: (Double) -> Unit) {
+    val charge = f.charge.roundToInt()
+    val band = f.band.roundToInt()
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), tone = com.noop.ui.ridge.GlassTone.Charge, contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.intel_ridge_evening))
+                    Text(stringResource(R.string.intel_ridge_tomorrow), style = RidgeType.titleSm.copy(fontSize = 24.sp, lineHeight = 28.sp), color = Ridge.ink)
+                }
+                Text(
+                    stringResource(R.string.intel_ridge_estimate), style = TRN_LEGEND, color = Ridge.inkMuted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Ridge.radiusPill))
+                        .background(Ridge.glassFillStrong)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                LiquidOrb(
+                    fraction = (f.charge / 100.0).coerceIn(0.0, 1.0),
+                    display = charge.toString(),
+                    liquid = RidgeLiquid.CHARGE,
+                    diameter = 110.dp,
+                    glass = true,
+                )
+                Text(
+                    uiString(R.string.intelligence_forecast_sentence, charge, band, sleepHoursLabel(f.plannedSleepHours)),
+                    style = RidgeType.body.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Ridge.ink,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.intelligence_if_i_sleep))
+                com.noop.ui.ridge.RidgeSegmentedPills(
+                    items = sleepOptions.hours, selected = chosenHours, onSelect = onChoose,
+                    label = { sleepHoursLabel(it) }, fill = true,
+                )
+            }
+            Text(uiString(R.string.intelligence_forecast_footnote, f.nights), style = TRN_LEGEND.copy(lineHeight = 17.sp), color = Ridge.inkSubtle)
+        }
+    }
+}
+
+/** "Weights / Charge model": the five inputs with serif percentages and soft-glow bars, then the Effort scale. */
+@Composable
+private fun RidgeWeightsCard(effortScale: EffortScale) {
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.intel_ridge_weights))
+                Text(stringResource(R.string.intel_ridge_model), style = RidgeType.titleSm, color = Ridge.ink)
+            }
+            listOf(
+                Triple("Heart-rate variability", 55, Ridge.dataHrv),
+                Triple("Resting heart rate", 20, Ridge.dataHeart),
+                Triple("Rest quality", 15, Ridge.rest),
+                Triple("Respiration", 5, Ridge.dataBreath),
+                Triple("Skin-temperature deviation", 5, Ridge.dataEnergy),
+            ).forEach { (label, pct, color) ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = RidgeType.body.copy(fontSize = 14.sp), color = Ridge.ink, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.intel_ridge_pct, pct), style = RidgeType.titleSm.copy(fontSize = 15.sp, lineHeight = 18.sp), color = color)
+                    }
+                    Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Ridge.glassFillStrong)) {
+                        Box(Modifier.fillMaxWidth(pct / 55f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(color))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(uiString(R.string.l10n_intelligence_screen_effort_8c974bc6), style = RidgeType.body.copy(fontSize = 14.sp), color = Ridge.inkMuted, modifier = Modifier.weight(1f))
+                Text(
+                    uiString(R.string.l10n_intelligence_screen_0_unitformatter_effortscalemax_effortscale_scale_b5c43f56, UnitFormatter.effortScaleMax(effortScale)),
+                    style = TRN_LEGEND, color = Ridge.effort,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RidgeDayNote(text: String) {
+    com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+        Text(text, style = RidgeType.bodySm, color = Ridge.inkMuted)
+    }
+}
+
+/**
+ * One day of the board's single "By day" card: the date, then Charge, Effort and Sleep in the serif. The rows join into one
+ * card (the first and last round their outer corners). Tapping a row opens the rest of the day's figures (HRV, resting
+ * HR and where the day came from), so nothing the old per-day card showed is lost.
+ */
+@Composable
+private fun RidgeDayCard(days: List<DailyMetric>, effortScale: EffortScale) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Ridge.radiusLg)).background(Ridge.glassFill).padding(horizontal = 16.dp)) {
+        days.forEachIndexed { i, d ->
+            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Ridge.glassStroke))
+            RidgeDayRow(d, effortScale)
+        }
+    }
+}
+
+@Composable
+private fun RidgeDayRow(d: DailyMetric, effortScale: EffortScale) {
+    var open by remember(d.day) { mutableStateOf(false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable { open = !open },
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(prettyDay(d.day), style = RidgeType.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.sp), color = Ridge.ink, modifier = Modifier.width(74.dp))
+            RidgeDayFigure(d.recovery?.let { "${it.roundToInt()}" } ?: "—", uiString(R.string.l10n_trends_explore_screen_charge_d4e1aee4), Ridge.charge, Modifier.weight(1f))
+            RidgeDayFigure(d.strain?.let { UnitFormatter.effortDisplay(it, effortScale) } ?: "—", uiString(R.string.l10n_intelligence_screen_effort_8c974bc6), Ridge.effort, Modifier.weight(1f))
+            RidgeDayFigure(sleepValue(d.totalSleepMin), uiString(R.string.nav_sleep), Ridge.rest, Modifier.weight(1f))
+        }
+        if (open) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.width(74.dp))
+                RidgeDayFigure(d.avgHrv?.let { "${it.roundToInt()}" } ?: "—", "HRV", Ridge.dataHrv, Modifier.weight(1f))
+                RidgeDayFigure(d.restingHr?.toString() ?: "—", "RHR", Ridge.dataHeart, Modifier.weight(1f))
+                val src = daySourceBadge(d.deviceId)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { SourceBadge(src.first, tint = src.second) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RidgeDayFigure(value: String, label: String, color: Color, modifier: Modifier) {
+    Column(modifier) {
+        Text(value, style = RidgeType.titleSm.copy(fontSize = 17.sp, lineHeight = 20.sp), color = color, maxLines = 1)
+        Text(label, style = TRN_LEGEND.copy(fontSize = 11.sp, lineHeight = 14.sp), color = Ridge.inkSubtle, maxLines = 1)
     }
 }

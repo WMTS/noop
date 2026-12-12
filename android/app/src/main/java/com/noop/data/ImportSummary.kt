@@ -29,6 +29,8 @@ data class ImportSummary(
      * would quietly overstate coverage.
      */
     val columnCoverageRows: Int = 0,
+    /** One line a tester can read out of the log: what each read did (Health Connect only; empty elsewhere). */
+    val diagnostics: String = "",
 ) {
     val totalRows: Int get() = counts.values.sum()
 

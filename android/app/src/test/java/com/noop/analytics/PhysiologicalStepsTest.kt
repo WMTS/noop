@@ -74,6 +74,17 @@ class PhysiologicalStepsTest {
         assertEquals(PhysiologicalSteps.SleepKind.NAP, classified["daytime"])
     }
 
+    @Test fun aNightOfTwoHoursFortyFiveStartsADay_shorterDoesNot() {
+        // RS-4d: the main-sleep minimum is 2 h 45 min. A night of 2 h 57 min begun just after midnight is MAIN.
+        fun utc(hour: Int, minute: Int = 0) = LocalDateTime.of(2026, 8, 21, hour, minute).toEpochSecond(ZoneOffset.UTC)
+        fun kind(end: Long) = PhysiologicalSteps.classifyForCycle(
+            listOf(PhysiologicalSteps.SleepBlock(utc(0), end, id = "night")), 0, null,
+        ).single().kind
+        assertEquals(PhysiologicalSteps.SleepKind.MAIN_SLEEP, kind(utc(2, 57)))
+        assertEquals(PhysiologicalSteps.SleepKind.MAIN_SLEEP, kind(utc(2, 45)))
+        assertEquals(PhysiologicalSteps.SleepKind.NAP, kind(utc(2, 44)))
+    }
+
     @Test fun longDaytimeNapCannotHideAShorterValidMainNight() {
         fun utc(day: Int, hour: Int, minute: Int = 0) =
             LocalDateTime.of(2026, 8, day, hour, minute).toEpochSecond(ZoneOffset.UTC)

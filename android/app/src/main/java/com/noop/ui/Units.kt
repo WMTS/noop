@@ -111,8 +111,8 @@ enum class HrvWindow(val raw: String) {
 
 /**
  * How the Sleep tab draws the night's stage timeline (#sleep-chart-style). Display-only — no metric or
- * stored value changes; it only picks which chart renders. Default [CLASSIC] so nobody's view changes
- * unless they opt in.
+ * stored value changes; it only picks which chart renders. Default [RIBBON] (owner, B2-4a-5: under Ridge it
+ * draws the board's four-lane hypnogram); a reader who chose another style keeps it.
  */
 enum class SleepChartStyle(val raw: String) {
     /** The long-standing per-stage-rows timeline (Awake/Light/Deep/REM each on their own track). */
@@ -141,7 +141,7 @@ enum class SleepChartStyle(val raw: String) {
         }
 
     companion object {
-        fun fromRaw(raw: String?): SleepChartStyle = entries.firstOrNull { it.raw == raw } ?: CLASSIC
+        fun fromRaw(raw: String?): SleepChartStyle = entries.firstOrNull { it.raw == raw } ?: RIBBON
     }
 }
 

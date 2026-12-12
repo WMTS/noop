@@ -214,6 +214,139 @@ object AutoWorkoutDetector {
         return results
     }
 
+    // ---- BS-x2-1 item 1: the stricter Today-card rule (per-minute, heart-rate-reserve based) ----
+
+    /** Start-gate floor in bpm: the gate never drops below this, whatever the resting HR. */
+    const val cardStartFloorBPM: Int = 125
+
+    /** Fraction of heart-rate reserve that starts a session (Polar's documented 50 %). */
+    const val cardStartReserveFraction: Double = 0.50
+
+    /** Fraction of heart-rate reserve that keeps a session going once started (Polar's 25 %). */
+    const val cardStayReserveFraction: Double = 0.25
+
+    /** Consecutive minutes at or above the start gate before a session can begin. */
+    const val cardStartMinutes: Int = 5
+
+    /** The whole session must last at least this many minutes before it is offered. */
+    const val cardMinSessionMinutes: Int = 10
+
+    /** A single minute below the stay gate is bridged (a red light, a sip of water); two end the session. */
+    const val cardMaxDipMinutes: Int = 1
+
+    /** Start gate (bpm) for the Today card; [maxHR] null → the 125 bpm floor alone. */
+    fun cardStartGate(restingHR: Int?, maxHR: Int?): Int {
+        val rest = restingHR ?: defaultRestingHR
+        val reserveGate = if (maxHR != null && maxHR > rest) {
+            Math.round(rest + cardStartReserveFraction * (maxHR - rest)).toInt()
+        } else {
+            0
+        }
+        return maxOf(cardStartFloorBPM, reserveGate)
+    }
+
+    /** Stay gate (bpm) for the Today card; [maxHR] null → resting + 25 % of the reserve implied by the start gate. */
+    fun cardStayGate(restingHR: Int?, maxHR: Int?): Int {
+        val rest = restingHR ?: defaultRestingHR
+        val max = if (maxHR != null && maxHR > rest) maxHR else (cardStartFloorBPM + (cardStartFloorBPM - rest))
+        return Math.round(rest + cardStayReserveFraction * (max - rest)).toInt()
+    }
+
+    /**
+     * The Today-card rule (BS-x2-1 item 1). Works on per-minute average heart rate:
+     *  1. A session starts after [cardStartMinutes] consecutive minutes at or above [cardStartGate].
+     *  2. It extends in both directions while the minute average stays at or above [cardStayGate],
+     *     bridging a single minute below it ([cardMaxDipMinutes]).
+     *  3. Sessions less than [mergeGapS] apart merge; one shorter than [cardMinSessionMinutes] is dropped.
+     *  4. A session overlapping any [savedWorkouts] span is dropped.
+     * Heart rate only (no motion). [detect] is unchanged and still drives the Test Centre shadow pass.
+     */
+    fun detectSessions(
+        hr: List<HrSample>,
+        restingHR: Int? = null,
+        maxHR: Int? = null,
+        savedWorkouts: List<Pair<Long, Long>> = emptyList(),
+    ): List<DetectedWorkout> {
+        val seg = cleanHR(hr)
+        if (seg.isEmpty()) return emptyList()
+        val startGate = cardStartGate(restingHR, maxHR)
+        val stayGate = cardStayGate(restingHR, maxHR)
+
+        // Per-minute mean bpm, keyed by minute index (epoch seconds / 60).
+        val sums = HashMap<Long, Long>()
+        val counts = HashMap<Long, Int>()
+        for (s in seg) {
+            val m = Math.floorDiv(s.ts, 60L)
+            sums[m] = (sums[m] ?: 0L) + s.bpm
+            counts[m] = (counts[m] ?: 0) + 1
+        }
+        fun avgAt(m: Long): Double? = counts[m]?.let { sums.getValue(m).toDouble() / it }
+        fun level(m: Long): Int {
+            val a = avgAt(m) ?: return 0
+            return if (a >= startGate) 2 else if (a >= stayGate) 1 else 0
+        }
+
+        val minutes = counts.keys.sorted()
+        // 1: cores = runs of >= cardStartMinutes consecutive minutes at the start gate.
+        val cores = ArrayList<Pair<Long, Long>>()
+        var runStart: Long? = null
+        var prev = 0L
+        for (m in minutes) {
+            val high = level(m) == 2
+            if (high && runStart != null && m == prev + 1) {
+                prev = m
+            } else {
+                if (runStart != null && (prev - runStart + 1) >= cardStartMinutes) cores.add(runStart to prev)
+                if (high) { runStart = m; prev = m } else runStart = null
+            }
+        }
+        if (runStart != null && (prev - runStart + 1) >= cardStartMinutes) cores.add(runStart to prev)
+        if (cores.isEmpty()) return emptyList()
+
+        // 2: extend each core while minutes stay at the stay gate, bridging short dips.
+        fun extend(from: Long, step: Long): Long {
+            var edge = from
+            var dip = 0
+            var m = from + step
+            while (true) {
+                if (level(m) >= 1) {
+                    edge = m
+                    dip = 0
+                } else {
+                    dip++
+                    if (dip > cardMaxDipMinutes) return edge
+                }
+                m += step
+                if (counts.isEmpty() || m < minutes.first() - 1 || m > minutes.last() + 1) return edge
+            }
+        }
+        val spans = cores.map { (a, b) -> extend(a, -1L) to extend(b, 1L) }.sortedBy { it.first }
+
+        // 3: merge near spans (gap in minutes -> seconds against mergeGapS), then apply the minimum length.
+        val merged = ArrayList<Pair<Long, Long>>()
+        var cs = spans[0].first
+        var ce = spans[0].second
+        for (k in 1 until spans.size) {
+            val n = spans[k]
+            if ((n.first - ce - 1) * 60L < mergeGapS) ce = maxOf(ce, n.second) else { merged.add(cs to ce); cs = n.first; ce = n.second }
+        }
+        merged.add(cs to ce)
+
+        val results = ArrayList<DetectedWorkout>()
+        for ((m0, m1) in merged) {
+            if ((m1 - m0 + 1) < cardMinSessionMinutes) continue
+            val window = seg.filter { Math.floorDiv(it.ts, 60L) in m0..m1 }
+            if (window.isEmpty()) continue
+            val start = window.first().ts
+            val end = window.last().ts
+            if (savedWorkouts.any { overlaps(start, end, it.first, it.second) }) continue
+            val bpms = window.map { it.bpm }
+            val avg = Math.round(bpms.sum().toDouble() / bpms.size.toDouble()).toInt()
+            results.add(DetectedWorkout(start, end, avg, bpms.max(), ((end - start) / 60L).toInt()))
+        }
+        return results
+    }
+
     /** Two closed [aStart, aEnd] / [bStart, bEnd] intervals overlap (touching endpoints count). */
     internal fun overlaps(aStart: Long, aEnd: Long, bStart: Long, bEnd: Long): Boolean =
         aStart <= bEnd && bStart <= aEnd

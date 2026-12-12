@@ -266,4 +266,30 @@ class WhoopCsvImporterTest {
         // Day Strain 12.5 is rescaled onto NOOP's 0–100 Effort axis (×100/21).
         assertEquals(12.5 * (100.0 / 21.0), r.strain!!, 1e-9)
     }
+
+    /**
+     * R9b (real data): a night exported as two blocks. The cycle row carries the whole night's asleep minutes
+     * (309 + 212 = 521); the second block wakes on the cycle's day and folds a 212-minute sleep row onto it. The
+     * cycle row must win, as mergeDaily documents; the sleep row only fills fields the cycle left empty.
+     */
+    @Test
+    fun theCycleRowWinsOverASleepBlockOnTheSameDay() {
+        val sleeps = sleepParse(
+            """
+            Cycle start time,Sleep onset,Wake onset,Cycle timezone,Nap,Asleep duration (min),Light sleep duration (min),Deep (SWS) duration (min),REM duration (min)
+            2026-11-03 00:00:00,2026-11-02 17:58:00,2026-11-02 23:19:00,UTC+00:00,false,309.2,150,70,89.2
+            2026-11-03 00:00:00,2026-11-02 23:40:00,2026-11-03 03:29:00,UTC+00:00,false,212,100,50,62
+            """
+        )
+        val cycleRows = cycles(
+            """
+            Cycle start time,Cycle end time,Cycle timezone,Recovery score %,Day Strain,Asleep duration (min),Light sleep duration (min),Deep (SWS) duration (min),REM duration (min)
+            2026-11-03 00:00:00,,UTC+00:00,87.7,11.1,521.2,250,120,151.2
+            """
+        )
+        val nov3 = WhoopCsvImporter.mergeDaily(cycleRows, sleeps.daily).single { it.day == "2026-11-03" }
+        assertEquals(521.2, nov3.totalSleepMin!!, 1e-9)
+        assertEquals(120.0, nov3.deepMin!!, 1e-9)
+        assertEquals(87.7, nov3.recovery!!, 1e-9)
+    }
 }

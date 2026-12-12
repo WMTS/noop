@@ -37,6 +37,8 @@ object DemoSeeder {
     // full. Mirrors the real engine's write target.
     private const val WHOOP_NOOP = "$WHOOP-noop"
     private const val DAYS = 120
+    /** Days of demo intraday heart rate (R3c-3), ending now. */
+    private const val HR_DAYS = 3
 
     /** Effort rescale factor: the old 0–21 strain scale → the new 0–100 Effort scale (100/21). */
     private const val STRAIN_SCALE = 100.0 / 21.0
@@ -160,7 +162,7 @@ object DemoSeeder {
                 SleepSession(
                     deviceId = WHOOP, startTs = onset, endTs = onset + inBedSec,
                     efficiency = round1(efficiency), restingHr = rhr, avgHrv = round1(hrv),
-                    stagesJSON = stagesJson(deep, rem, light, disturbances),
+                    stagesJSON = timedStagesJson(onset, deep, rem, light, inBedSec / 60.0),
                 )
             )
 
@@ -296,6 +298,79 @@ object DemoSeeder {
         repo.upsertAppleDaily(apple)
         if (workouts.isNotEmpty()) repo.upsertWorkouts(workouts)
         if (journal.isNotEmpty()) repo.upsertJournal(journal)
+        // R3c-3: intraday heart rate for the last few days, so the Today HR chart (C-05) has a curve to draw.
+        // Built AFTER the loop from the sleeps/workouts it produced, with its OWN seeded Random: the main `rng`
+        // sequence above is untouched, so every daily value the demo already showed stays byte-identical.
+        repo.insertHr(demoHeartRate(sleeps, workouts, zone, startDay))
+        // B2-3 (D17): dense heart rate around about a dozen older hard sessions, so Baseline's heart-rate recovery card
+        // has sessions to draw. Another own Random, so nothing above changes.
+        repo.insertHr(demoRecoveryHeartRate(workouts, System.currentTimeMillis() / 1000))
+    }
+
+    /** Hard sessions the demo gives a measurable recovery to (B2-3, D17). */
+    private const val HRR_SESSIONS = 12
+
+    /**
+     * Demo-only heart rate around up to [HRR_SESSIONS] older strap workouts, spread evenly over the history: 5-second
+     * samples for the five minutes before each ends (held near 160-170 bpm, above 70% of any plausible max HR, so
+     * [com.noop.analytics.HeartRateRecovery]'s intensity gate passes) and five minutes after it, falling by a 1-minute
+     * drop that grows from about 24 to 34 bpm across the sessions, so the trend reads as improving. Workouts inside the
+     * last [HR_DAYS] days are skipped: [demoHeartRate] already covers those minutes.
+     */
+    internal fun demoRecoveryHeartRate(workouts: List<WorkoutRow>, nowSec: Long): List<HrSample> {
+        val rng = Random(0x4EC0)
+        val cutoff = nowSec - (HR_DAYS + 1) * 86_400L
+        val eligible = workouts.filter { it.source == WHOOP && it.endTs < cutoff }.sortedBy { it.endTs }
+        if (eligible.isEmpty()) return emptyList()
+        val n = minOf(HRR_SESSIONS, eligible.size)
+        val picked = (0 until n).map { k -> eligible[if (n == 1) 0 else k * (eligible.size - 1) / (n - 1)] }
+        val out = ArrayList<HrSample>()
+        picked.forEachIndexed { k, w ->
+            val drop1 = 24.0 + 10.0 * (if (n == 1) 0.0 else k / (n - 1.0)) + gauss(rng, 0.0, 1.5)
+            val endHr = 160.0 + rng.nextInt(0, 11)
+            var t = -300L
+            while (t <= 330L) {
+                val bpm = if (t <= 0L) endHr + gauss(rng, 0.0, 1.5)
+                else endHr - drop1 * (1.0 - kotlin.math.exp(-t / 60.0)) / (1.0 - kotlin.math.exp(-1.0)) + gauss(rng, 0.0, 0.8)
+                out.add(HrSample(deviceId = WHOOP, ts = w.endTs + t, bpm = bpm.toInt().coerceIn(40, 200)))
+                t += 5L
+            }
+        }
+        return out
+    }
+
+    /** Demo-only minute heart rate for the last [HR_DAYS] days up to now: ~52 bpm asleep (inside each seeded
+     *  sleep session), a slow 66-84 bpm daytime drift awake, and a moderate ramp during each seeded workout,
+     *  capped near 120 so today's live Effort never overtakes the stored value the orbs show. */
+    private fun demoHeartRate(
+        sleeps: List<SleepSession>,
+        workouts: List<WorkoutRow>,
+        zone: ZoneId,
+        startDay: LocalDate,
+    ): List<HrSample> {
+        val hr = Random(0xBEA7)
+        val now = System.currentTimeMillis() / 1000
+        val from = startDay.plusDays((DAYS - HR_DAYS).toLong()).atStartOfDay(zone).toEpochSecond()
+        val out = ArrayList<HrSample>()
+        var ts = from
+        var drift = 74.0
+        while (ts <= now) {
+            drift = (drift + gauss(hr, 0.0, 0.6)).coerceIn(66.0, 84.0)
+            val asleep = sleeps.any { ts >= it.startTs && ts < it.endTs }
+            val w = workouts.firstOrNull { ts >= it.startTs && ts < it.endTs }
+            val bpm = when {
+                asleep -> gauss(hr, 52.0, 2.5)
+                w != null -> {
+                    val f = ((ts - w.startTs).toDouble() / (w.endTs - w.startTs).coerceAtLeast(1)).coerceIn(0.0, 1.0)
+                    val ramp = kotlin.math.sin(f * PI).coerceAtLeast(0.35)
+                    (drift + (118.0 - drift) * ramp + gauss(hr, 0.0, 3.0)).coerceAtMost(124.0)
+                }
+                else -> drift + gauss(hr, 0.0, 3.0)
+            }
+            out.add(HrSample(deviceId = WHOOP, ts = ts, bpm = bpm.toInt().coerceIn(40, 200)))
+            ts += 60
+        }
+        return out
     }
 
     // MARK: - helpers
@@ -328,6 +403,30 @@ object DemoSeeder {
         seg("light", light * 0.35); seg("deep", deep * 0.6); seg("light", light * 0.30)
         seg("rem", rem * 0.6); seg("deep", deep * 0.4); seg("light", light * 0.35)
         seg("rem", rem * 0.4); seg("awake", awakeMin.toDouble())
+        return arr.toString()
+    }
+
+    /**
+     * The same night with wall-clock times (B2-4a-5), in the shape the on-device stager persists
+     * (`[{"start","end","stage"}]`, unix seconds, stage wake|light|deep|rem), so the Sleep stages lanes have something
+     * to draw. [inBedMin] less the asleep minutes is the night's awake time, split into two wakes between the cycles and
+     * the awake stretch that closes the night.
+     * Deterministic and random-free: the demo's other values do not move.
+     */
+    internal fun timedStagesJson(onsetTs: Long, deep: Double, rem: Double, light: Double, inBedMin: Double): String {
+        val awake = (inBedMin - deep - rem - light).coerceAtLeast(0.0)
+        val order = listOf(
+            "light" to light * 0.35, "deep" to deep * 0.6, "light" to light * 0.30, "wake" to awake * 0.35,
+            "rem" to rem * 0.6, "deep" to deep * 0.4, "light" to light * 0.20, "wake" to awake * 0.35,
+            "rem" to rem * 0.4, "light" to light * 0.15, "wake" to awake * 0.30,
+        )
+        val arr = JSONArray()
+        var t = onsetTs
+        order.forEach { (stage, min) ->
+            val end = t + (min * 60).toLong()
+            if (end > t) arr.put(JSONObject().put("start", t).put("end", end).put("stage", stage))
+            t = end
+        }
         return arr.toString()
     }
 }

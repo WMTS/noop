@@ -2,6 +2,9 @@ package com.noop.ui
 
 import com.noop.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.rotate
+import com.noop.ui.ridge.StrapOrbState
+import com.noop.ui.ridge.StrapBatteryOrb
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -190,6 +193,10 @@ fun DevicesScreen(
         // down (Today / Trends / Sleep / metric-detail parity - same two prefs, same two behaviours).
         fullBleedBackground = screenBackdropFullBleed(showDayCycleBackground, skyBehindCards),
     ) {
+        // B2 Hub4 (Devices.dc.html): the board's lead line under the title.
+        if (ridgeShell) item {
+            Text(stringResource(R.string.dev_ridge_intro), style = RidgeType.bodySm, color = Ridge.inkMuted)
+        }
         // #802: the re-pair guide belongs HERE too, not only on Live. A strap that connects but never
         // finishes bonding leaves the user on this screen — it is where you go to fix a device — while the
         // four steps that actually resolve it were rendered one tab away. The reporter in #802 filed an
@@ -803,18 +810,35 @@ private fun DeviceCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                Icon(
-                    imageVector = deviceIcon(device),
-                    contentDescription = null,
-                    tint = if (isActive) Palette.accent else Palette.textSecondary,
-                    modifier = Modifier.size(28.dp),
-                )
+                if (ridgeShell) {
+                    // SQ9 S2: the board's battery orb leads each device (the strap's level when it reports one).
+                    StrapBatteryOrb(
+                        pct = liveBatteryPct,
+                        state = if (liveBatteryPct != null) StrapOrbState.LEVEL else StrapOrbState.UNKNOWN,
+                        size = 44.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = deviceIcon(device),
+                        contentDescription = null,
+                        tint = if (isActive) Palette.accent else Palette.textSecondary,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(displayName(device), style = NoopType.headline, color = Palette.textPrimary)
-                    Text(profile.displayModel, style = NoopType.subhead, color = Palette.textSecondary)
+                    if (ridgeShell) {
+                        Text(displayName(device), style = RidgeType.titleSm, color = Ridge.ink)
+                        // The model line is dropped when it only repeats the name ("WHOOP / WHOOP").
+                        if (!profile.displayModel.equals(displayName(device), ignoreCase = true)) {
+                            Text(profile.displayModel, style = RidgeType.bodySm, color = Ridge.inkMuted)
+                        }
+                    } else {
+                        Text(displayName(device), style = NoopType.headline, color = Palette.textPrimary)
+                        Text(profile.displayModel, style = NoopType.subhead, color = Palette.textSecondary)
+                    }
                 }
                 // Locally-adopted Oura is Beta: a non-dot Beta chip sits beside the usual state pill.
                 if (device.sourceKind == SourceKind.oura.name) {
@@ -837,12 +861,29 @@ private fun DeviceCard(
 
             // What this device CAPTURES — honest, per-model (not the generic stored set, which would
             // mislabel e.g. a "Blood oxygen" chip when no SpO₂ % ever comes off the strap).
+            // SQ9 S2: under Ridge the three capability lines sit behind a small "What it provides" toggle, so the card
+            // reads like the board's (orb, name, status, one line) and the detail is one tap away.
+            var capsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(!ridgeShell) }
+            if (ridgeShell) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { capsOpen = !capsOpen }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.devices_what_it_provides), style = RidgeType.bodySm, color = Ridge.brand, modifier = Modifier.weight(1f))
+                    Icon(
+                        com.noop.ui.ridge.RidgeIcons.chevronDown, contentDescription = null, tint = Ridge.inkMuted,
+                        modifier = Modifier.size(18.dp).rotate(if (capsOpen) 180f else 0f),
+                    )
+                }
+            }
+            if (capsOpen) {
             CapabilityInfoRow(Icons.Filled.FavoriteBorder, profile.captures)
             // What NOOP USES it for — the scores / screens this device drives.
             CapabilityInfoRow(Icons.Filled.Bolt, profile.powers)
             // Honest footnote: the "*" estimates + the SpO₂/steps caveats.
             if (profile.footnote.isNotEmpty()) {
                 Text(profile.footnote, style = NoopType.footnote, color = Palette.textTertiary)
+            }
             }
 
             // #221: the full #78 pairing-refusal guidance, self-service right on the card instead of
@@ -855,7 +896,7 @@ private fun DeviceCard(
             // generic strap or an FTMS machine all funnel into live.batteryPct). A genuine single-value
             // progress bar, so a static (posed) LiquidTube is exactly right; it replaces the "· Battery x%"
             // that used to sit in the text line below. The SAME `liveBatteryPct` binding drives it.
-            if (liveBatteryPct != null) {
+            if (liveBatteryPct != null && !ridgeShell) {
                 BatteryTube(pct = liveBatteryPct)
             }
 
@@ -908,7 +949,13 @@ private fun DeviceCard(
         }
     }
 
-    if (isActive) {
+    if (ridgeShell) {
+        com.noop.ui.ridge.GlassCard(
+            modifier = cardModifier.fillMaxWidth(),
+            tone = if (isActive) com.noop.ui.ridge.GlassTone.Strong else com.noop.ui.ridge.GlassTone.Neutral,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(Ridge.space4),
+        ) { body() }
+    } else if (isActive) {
         Box(
             modifier = cardModifier
                 .fillMaxWidth()
@@ -1143,7 +1190,7 @@ private fun AddDeviceButton(onClick: () -> Unit) {
     // filled-accent-blue / white-label primary the iOS DevicesView uses (`NoopButton(... kind: .primary,
     // fullWidth: true)`) — no hand-rolled gold-text fill, no glow.
     NoopButton(
-        text = uiString(R.string.l10n_devices_screen_add_a_device_f90866b8),
+        text = if (ridgeShell) stringResource(R.string.dev_ridge_add) else uiString(R.string.l10n_devices_screen_add_a_device_f90866b8),
         leadingIcon = Icons.Filled.Add,
         kind = NoopButtonKind.Primary,
         fullWidth = true,
@@ -1168,7 +1215,9 @@ private fun WhoopFirstFooter() {
             modifier = Modifier.size(16.dp),
         )
         Text(
-            uiString(R.string.l10n_devices_screen_whoop_is_noop_s_primary_fully_1c9e67fd),
+            uiString(R.string.l10n_devices_screen_whoop_is_noop_s_primary_fully_1c9e67fd) +
+                " in-development addition: they stream live heart rate and HRV, but not WHOOP's deeper " +
+                "sleep and recovery data.",
             style = NoopType.footnote,
             color = Palette.textTertiary,
         )
@@ -1223,7 +1272,13 @@ private fun RebootProbeDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    uiString(R.string.l10n_devices_screen_the_whoop_4_0_reboot_frame_690a8ff2),
+                    uiString(R.string.l10n_devices_screen_the_whoop_4_0_reboot_frame_690a8ff2) +
+                        " Send each candidate and watch BOTH the strap log and the strap itself. " +
+                        "“no disconnect within 12s” means the strap ignored the frame. A “link dropped” line " +
+                        "means the frame reached the strap — but a dropped link alone isn't a reboot: a real " +
+                        "reboot also switches the strap's sensor light off for a few seconds, so if the light " +
+                        "stayed on it was just a dropped connection, not a reboot. Non-destructive — your data " +
+                        "is kept. Please share the log so we can pin the real frame.",
                     style = NoopType.subhead,
                     color = Palette.textSecondary,
                 )

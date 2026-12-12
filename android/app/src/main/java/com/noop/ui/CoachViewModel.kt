@@ -164,6 +164,53 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
         AiKeyStore.saveConsent(ctx, value)
     }
 
+    // MARK: - Test key (I-02, S0-2) and "what Sage sends" (I-03)
+
+    /** The outcome of an explicit key test. */
+    sealed interface KeyTest {
+        data object Idle : KeyTest
+        data object Testing : KeyTest
+        /** The provider listed its models with this key. */
+        data object Works : KeyTest
+        /** 401/403: the provider turned the key away. */
+        data object Rejected : KeyTest
+        /** No answer we could read (network, server URL, an empty list). */
+        data object Unreachable : KeyTest
+    }
+
+    private val _keyTest = MutableStateFlow<KeyTest>(KeyTest.Idle)
+    val keyTest: StateFlow<KeyTest> = _keyTest.asStateFlow()
+
+    /**
+     * S0-2 (owner, Checkpoint B): an explicit "Test key" the user taps, never an automatic call on save (#288 kept). One
+     * authenticated request for the provider's model list, with no question and none of the user's data. The model list
+     * the test returns is merged as Refresh would.
+     */
+    fun testKey(ctx: Context) {
+        if (_keyTest.value == KeyTest.Testing) return
+        val appCtx = ctx.applicationContext
+        val p = _provider.value
+        _keyTest.value = KeyTest.Testing
+        viewModelScope.launch {
+            _keyTest.value = try {
+                val live = aiCoach.fetchModels(appCtx, p, _customBaseUrl.value, _customAuthHeader.value)
+                if (live.isNotEmpty() && p == _provider.value) _availableModels.value = (_availableModels.value + live).distinct()
+                if (live.isNotEmpty()) KeyTest.Works else KeyTest.Unreachable
+            } catch (e: AiKeyRejectedException) {
+                KeyTest.Rejected
+            } catch (e: Exception) {
+                KeyTest.Unreachable
+            }
+        }
+    }
+
+    /** I-03: the exact text Sage would send with a question now, from [AiCoach.groundingContext] (the send path's own). */
+    suspend fun previewGrounding(ctx: Context): String {
+        val appCtx = ctx.applicationContext
+        val consentNow = _consent.value
+        return aiCoach.groundingContext(appCtx, consentNow, consentNow && NoopPrefs.coachSignals(appCtx))
+    }
+
     // MARK: - Editable system prompt
 
     private val _systemPrompt = MutableStateFlow(
@@ -458,8 +505,11 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
         // talks about my imported data" after a night of fresh strap data — force-quitting the app
         // (which destroys the ViewModel) was the only cure. MAX_STORED_MESSAGES bounds the transcript's
         // SIZE; this bounds its AGE.
-        retireStaleConversationIfNeeded()
-        conversationDay = LocalDate.now().toEpochDay()
+        val today = LocalDate.now().toEpochDay()
+        if (isStaleConversation(conversationDay, today)) {
+            _messages.value = emptyList()
+        }
+        conversationDay = today
 
         val appCtx = ctx.applicationContext
         _error.value = null
@@ -517,7 +567,11 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
                     // No text received at all — remove the empty placeholder.
                     _messages.value = _messages.value.filterNot { it.id == placeholderId }
                 }
-                _error.value = e.message ?: "Something went wrong. Please try again."
+                // I-05: never show the stored key, whatever the provider echoed back.
+                _error.value = AiCoach.redactSecrets(
+                    e.message ?: "Something went wrong. Please try again.",
+                    runCatching { AiKeyStore.read(getApplication(), provider.value) }.getOrNull(),
+                )
                 // Typed, never text-matched: the message is localized and the type is not.
                 _keyRejected.value = e is AiKeyRejectedException
             } finally {
@@ -558,27 +612,6 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
         conversationDay = lastDay
     }
 
-    /**
-     * Retire yesterday's in-memory transcript when the Coach screen is opened, before the scheduled
-     * brief is offered to it.
-     *
-     * [loadPersistedMessagesIfNeeded] runs once per PROCESS, so a process kept alive overnight never
-     * re-reaches the stored-row day check above, and the transcript it restored on an earlier day sits
-     * in memory: [consumeScheduledBriefIfAny] then declines to surface today's brief onto a non-empty
-     * transcript, so the brief is never shown (#2087). Android checks before consuming, so the brief
-     * survives in storage for the next process; it is the DISPLAY that goes missing.
-     *
-     * The stored rows are kept, exactly as the restore path keeps them: the next append replaces them
-     * wholesale, so merely opening the screen never destroys a transcript. Also called before each
-     * append that begins a new day's conversation, so the day boundary lives in ONE place.
-     * Twin of Swift `AICoachEngine.retireStaleConversationIfNeeded()`.
-     */
-    fun retireStaleConversationIfNeeded() {
-        if (!isStaleConversation(conversationDay, LocalDate.now().toEpochDay())) return
-        _messages.value = emptyList()
-        conversationDay = null
-    }
-
     /** Replace the ENTIRE persisted conversation with the current in-memory [_messages]. Called once
      *  per completed send/brief (not per streamed chunk). Fire-and-forget; a store failure never
      *  blocks the UI — the in-memory transcript (what the user sees) is unaffected either way. */
@@ -600,9 +633,6 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
      *  persisted table. */
     fun clearConversation() {
         _messages.value = emptyList()
-        // Goes with the transcript, as in [clearKey] and [disconnect]: a field claiming the empty
-        // transcript belongs to some past day would not be true.
-        conversationDay = null
         viewModelScope.launch { runCatching { coachDao.clearCoachMessages() } }
     }
 
@@ -690,11 +720,7 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val text = CoachBriefScheduler.generateNow(appCtx)
             if (text != null) {
-                // Still appends unconditionally onto TODAY's transcript; it just doesn't append onto
-                // yesterday's, which the day boundary has already retired everywhere else.
-                retireStaleConversationIfNeeded()
                 appendMessage(ChatMsg(role = "assistant", text = getApplication<Application>().getString(R.string.coach_today_brief_format, text)))
-                conversationDay = LocalDate.now().toEpochDay()
                 persistMessages()
             } else {
                 _briefStatus.value = "Couldn't generate a brief right now — check your key and data access."
@@ -705,16 +731,11 @@ class CoachViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Surface a brief the SCHEDULED notification already generated (if any) as the transcript's
      *  first message, with no network call. No-op if a conversation already exists. Call once when
-     *  the Coach screen appears, AFTER [retireStaleConversationIfNeeded].
-     *
-     *  Dates the transcript it creates. Without that, a day whose only message is its brief left
-     *  [conversationDay] null, `isStaleConversation` reads null as never-stale, and tomorrow's brief
-     *  was blocked by today's — the half of #2087 that does not need a typed turn to reproduce. */
+     *  the Coach screen appears. */
     fun consumeScheduledBriefIfAny(ctx: Context) {
         if (_messages.value.isNotEmpty()) return
         val text = CoachBriefSettings.from(ctx.applicationContext).consumeStoredBrief() ?: return
         appendMessage(ChatMsg(role = "assistant", text = getApplication<Application>().getString(R.string.coach_today_brief_format, text)))
-        conversationDay = LocalDate.now().toEpochDay()
         persistMessages()
     }
 

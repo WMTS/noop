@@ -100,19 +100,25 @@ private data class NoopButtonAppearance(
 )
 
 @Composable
-private fun appearanceFor(kind: NoopButtonKind): NoopButtonAppearance = when (kind) {
-    NoopButtonKind.Primary -> NoopButtonAppearance(
-        fill = noopAccentBlue, label = noopOnFill, border = null,
-    )
-    NoopButtonKind.Secondary -> NoopButtonAppearance(
-        fill = Palette.surfaceRaised, label = Palette.textPrimary, border = Palette.hairline,
-    )
-    NoopButtonKind.Tertiary -> NoopButtonAppearance(
-        fill = null, label = noopAccentBlue, border = null,
-    )
-    NoopButtonKind.Destructive -> NoopButtonAppearance(
-        fill = Palette.statusCritical, label = noopOnFill, border = null,
-    )
+private fun appearanceFor(kind: NoopButtonKind): NoopButtonAppearance {
+    // R7c (B-03): on a glass page the primary is the Ridge brand fill with ink-on-liquid text, the secondary sits in
+    // the glass fill with the glass stroke, and the tertiary label is brand, matching the Ridge pages' buttons.
+    val glass = LocalGlassCards.current
+    return when (kind) {
+        NoopButtonKind.Primary -> NoopButtonAppearance(
+            fill = if (glass) Ridge.brand else noopAccentBlue, label = if (glass) Ridge.inkOnLiquid else noopOnFill, border = null,
+        )
+        NoopButtonKind.Secondary -> NoopButtonAppearance(
+            fill = if (glass) Ridge.glassFillStrong else Palette.surfaceRaised, label = Palette.textPrimary,
+            border = if (glass) Ridge.glassStroke else Palette.hairline,
+        )
+        NoopButtonKind.Tertiary -> NoopButtonAppearance(
+            fill = null, label = if (glass) Ridge.brand else noopAccentBlue, border = null,
+        )
+        NoopButtonKind.Destructive -> NoopButtonAppearance(
+            fill = Palette.statusCritical, label = noopOnFill, border = null,
+        )
+    }
 }
 
 // MARK: - NoopButton (the convenience view)

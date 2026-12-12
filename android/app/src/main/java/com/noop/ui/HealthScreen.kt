@@ -522,7 +522,9 @@ private fun SkinTempSuiteSection(
         signals?.bodyClock?.let { BodyClockCard(estimate = it) }
 
         Text(
-            uiString(R.string.l10n_health_screen_cycle_phase_body_clock_and_illness_59e2d9a4),
+            uiString(R.string.l10n_health_screen_cycle_phase_body_clock_and_illness_59e2d9a4) +
+                " your own nightly temperature, heart rate and HRV: observations about your own numbers, " +
+                "never a diagnosis. They never leave this phone.",
             style = NoopType.footnote,
             color = Palette.textTertiary,
         )
@@ -593,7 +595,8 @@ private fun HealthContributorsSection(day: DailyMetric?) {
                     modifier = Modifier.staggeredAppear(3),
                 )
                 Text(
-                    uiString(R.string.l10n_health_screen_baselines_learned_on_device_over_14_c107f375),
+                    uiString(R.string.l10n_health_screen_baselines_learned_on_device_over_14_c107f375) +
+                        " typical adult range (approximate, not medical advice).",
                     style = NoopType.footnote,
                     color = Palette.textTertiary,
                 )
@@ -788,26 +791,7 @@ private fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: 
             vm.repo.latestMetricComputedUnion(vm.activeStrapId, "body_age")?.value
         }.getOrNull()
     }
-    val contributions = remember(days, profile.age) {
-        val last7 = days.takeLast(7)
-        val nights = last7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
-        val hrvs = last7.mapNotNull { it.avgHrv }
-        val rhrs = last7.mapNotNull { it.restingHr }.map { it.toDouble() }
-        val steps = last7.mapNotNull { it.steps }.map { it.toDouble() }
-        fun mean(a: List<Double>): Double? = if (a.isEmpty()) null else a.average()
-        // Match the STORED headline's aggregation (IntelligenceEngine.medianOfDoubles): median resting HR +
-        // HRV (robust to one outlier night), mean sleep + steps — so this "what's driving it" breakdown
-        // reconciles with the Vitality / Body Age number it explains rather than drifting on the mean (review).
-        fun median(a: List<Double>): Double? {
-            if (a.isEmpty()) return null
-            val s = a.sorted(); val n = s.size
-            return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2.0
-        }
-        VitalityEngine.contributions(VitalityEngine.Inputs(
-            chronoAge = profile.age.toDouble(), restingHR = median(rhrs), sleepHours = mean(nights),
-            sleepConsistency = VitalityEngine.sleepConsistency(nights),
-            rmssd = median(hrvs), rmssdNorm = VitalityEngine.rmssdNorm(profile.age.toDouble()), steps = mean(steps)))
-    }
+    val contributions = remember(days, profile.age) { vitalityContributions(days, profile.age) }
     val v = vitality; val ba = bodyAge
     if (v != null && ba != null) {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
@@ -815,6 +799,31 @@ private fun VitalitySection(vm: AppViewModel, days: List<DailyMetric>, profile: 
             VitalityHero(vitality = v, bodyAge = ba, chronoAge = profile.age, contributions = contributions)
         }
     }
+}
+
+/**
+ * The live "what's driving it" breakdown behind Vitality / Body Age: [VitalityEngine.contributions] over the last
+ * seven days. Shared by Health and the Ridge Baseline drivers (R5-3), so the two cannot disagree.
+ */
+internal fun vitalityContributions(days: List<DailyMetric>, age: Int): List<VitalityEngine.Contribution> {
+    val last7 = days.takeLast(7)
+    val nights = last7.mapNotNull { it.totalSleepMin }.map { it / 60.0 }.filter { it > 0 }
+    val hrvs = last7.mapNotNull { it.avgHrv }
+    val rhrs = last7.mapNotNull { it.restingHr }.map { it.toDouble() }
+    val steps = last7.mapNotNull { it.steps }.map { it.toDouble() }
+    fun mean(a: List<Double>): Double? = if (a.isEmpty()) null else a.average()
+    // Match the STORED headline's aggregation (IntelligenceEngine.medianOfDoubles): median resting HR +
+    // HRV (robust to one outlier night), mean sleep + steps — so this "what's driving it" breakdown
+    // reconciles with the Vitality / Body Age number it explains rather than drifting on the mean (review).
+    fun median(a: List<Double>): Double? {
+        if (a.isEmpty()) return null
+        val s = a.sorted(); val n = s.size
+        return if (n % 2 == 1) s[n / 2] else (s[n / 2 - 1] + s[n / 2]) / 2.0
+    }
+    return VitalityEngine.contributions(VitalityEngine.Inputs(
+        chronoAge = age.toDouble(), restingHR = median(rhrs), sleepHours = mean(nights),
+        sleepConsistency = VitalityEngine.sleepConsistency(nights),
+        rmssd = median(hrvs), rmssdNorm = VitalityEngine.rmssdNorm(age.toDouble()), steps = mean(steps)))
 }
 
 @Composable
@@ -1163,7 +1172,8 @@ private fun FitnessReadinessCard(
                         }
                     }
                     Text(
-                        uiString(R.string.l10n_health_screen_it_compares_your_resting_heart_rate_e83e00f5),
+                        uiString(R.string.l10n_health_screen_it_compares_your_resting_heart_rate_e83e00f5) +
+                            " Wear your strap for a full week and it appears here.",
                         style = NoopType.subhead,
                         color = Palette.textSecondary,
                     )
@@ -1663,7 +1673,10 @@ private fun VitalsSection(
 
         if (footer) {
             Text(
-                text = uiString(R.string.l10n_health_screen_spo_respiratory_rate_and_skin_temperature_0ae0ad8f),
+                text = uiString(R.string.l10n_health_screen_spo_respiratory_rate_and_skin_temperature_0ae0ad8f) +
+                    " aggregates from your most recent imported day; resting HR and HRV update daily. " +
+                    "Once NOOP has 14 nights of history, in-range compares each vital to your own " +
+                    "baseline (approximate, not medical advice); until then typical adult ranges apply.",
                 style = NoopType.footnote,
                 color = Palette.textTertiary,
             )
@@ -2043,7 +2056,8 @@ fun VitalDetailScreen(vm: AppViewModel, key: String) {
                             color = Palette.textTertiary,
                         )
                         Text(
-                            text = uiString(R.string.l10n_health_screen_one_reading_so_far_your_trend_eaad57f2),
+                            text = uiString(R.string.l10n_health_screen_one_reading_so_far_your_trend_eaad57f2) +
+                                " reading lands.",
                             style = NoopType.subhead,
                             color = Palette.textSecondary,
                         )
@@ -2615,49 +2629,19 @@ internal suspend fun buildSeriesVitalDetail(vm: AppViewModel, key: String): Vita
             .points.asSequence()
             .filter { it.value.isFinite() && it.value >= 0.0 }
             .associateBy({ it.day }, { VitalReading(it.day, it.value, it.source) })
+        // Calories = total calories burned per day (owner, 21 Nov 2026): the strap's own estimate first; an import fills a day
+        // with its resting + active total (only when it gives both). Health Connect's own "Active energy" is its own metric.
         val imported = LinkedHashMap<String, VitalReading>()
         for (r in vm.repo.appleDaily("apple-health", "0000-01-01", "9999-12-31") +
             vm.repo.appleDaily("health-connect", "0000-01-01", "9999-12-31")) {
-            val s = r.steps
-            if (s != null && s >= 0) imported.putIfAbsent(r.day, VitalReading(r.day, s.toDouble(), r.deviceId))
-        }
-        val est = vm.repo.resolvedSeries("steps_est", "my-whoop", "0000-00-00", "9999-99-99",
-            strapDeviceId = vm.activeStrapId)
-            .points.asSequence()
-            .filter { it.value.isFinite() && it.value >= 0.0 }
-            .associateBy({ it.day }, { VitalReading(it.day, it.value, it.source) })
-        VitalDetailModel(
-            key = key,
-            title = uiString(R.string.l10n_health_screen_steps_cdde4f20),
-            unit = uiString(R.string.steps_unit),
-            color = Palette.metricCyan,
-            readings = mergeStepsReadings(real, imported, est),
-            format = { java.text.NumberFormat.getIntegerInstance().format(it.roundToInt()) },
-        )
-    }
-    "active_kcal" -> {
-        // #616: calories, like steps (#377), come from TWO disjoint stores — the on-device HR estimate
-        // (DailyMetric.activeKcalEst, exposed by resolvedSeries("active_kcal")) and imported Apple/Health-
-        // Connect active energy (AppleDaily.activeKcal, where Health Connect writes it — NOT an active_kcal
-        // metricSeries row). Reading imports ALONE opened an empty / HealthConnect-only detail for a WHOOP
-        // 5.0 user whose calories are on-device, and disagreed with the Key-Metrics tile. Resolve per day
-        // IMPORTED-FIRST (the phone's activeKcal, else NOOP's on-device estimate) — matching the tile + card
-        // so the chart + Readings agree, while keeping every imported day in the union.
-        val real = vm.repo.resolvedSeries("active_kcal", "my-whoop", "0000-00-00", "9999-99-99",
-            strapDeviceId = vm.activeStrapId)
-            .points.associateBy({ it.day }, { VitalReading(it.day, it.value, it.source) })
-        val imported = LinkedHashMap<String, VitalReading>()
-        for (r in vm.repo.appleDaily("apple-health", "0000-01-01", "9999-12-31") +
-            vm.repo.appleDaily("health-connect", "0000-01-01", "9999-12-31")) {
-            val k = r.activeKcal
-            if (k != null && k > 0) imported.putIfAbsent(r.day, VitalReading(r.day, k, r.deviceId))
+            CalorieMetrics.importedTotal(r)?.let { imported.putIfAbsent(r.day, VitalReading(r.day, it, r.deviceId)) }
         }
         VitalDetailModel(
             key = key,
-            title = uiString(R.string.l10n_health_screen_active_energy_2d3288f9),
+            title = uiString(R.string.cat_ridge_active_kcal),
             unit = "kcal",
             color = Palette.metricAmber,
-            readings = mergeReadings(imported, real),   // imported wins its day, else on-device estimate
+            readings = mergeReadings(real, imported),   // the strap wins its day (owner, 21 Nov), else the import's total
             format = { it.roundToInt().toString() },
         )
     }

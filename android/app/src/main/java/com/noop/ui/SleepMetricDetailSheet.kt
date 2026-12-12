@@ -41,8 +41,25 @@ internal fun SleepMetricDetailSheetContent(
     val days by vm.recentDays.collectAsStateWithLifecycle()
     var range by remember { mutableStateOf(SleepMetricRange.MONTH) }
     val spec = remember(key) { sleepMetricSpec(key) }
-    val allPoints = remember(days, key, imported, napSleepMinByDay) {
-        buildSleepMetricPoints(days, key, imported, napSleepMinByDay)
+    // R9a V2-1: the one need reads the entered age (#27 rules).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val knownAge = remember { ProfileStore.from(context).knownAge }
+    // R9c (#54): Consistency's points are the tile's per-night scores, read from the same sessions the Sleep tab reads.
+    var consistencyByNight by remember { mutableStateOf<List<Pair<String, Double>>?>(null) }
+    if (key == "consistency") {
+        androidx.compose.runtime.LaunchedEffect(days) {
+            consistencyByNight = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    consistencyPointsPerNight(
+                        loadSleepTabSessions(vm.repo, vm.activeStrapId),
+                        vm.repo.habitualMidsleepSec(vm.activeStrapId),
+                    )
+                }.getOrNull()
+            }
+        }
+    }
+    val allPoints = remember(days, key, imported, napSleepMinByDay, consistencyByNight) {
+        buildSleepMetricPoints(days, key, imported, napSleepMinByDay, oneNeedAge = knownAge, consistencyByNight = consistencyByNight)
     }
     val filteredPoints = remember(allPoints, range) { filterSleepMetricPoints(allPoints, range) }
 

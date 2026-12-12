@@ -10,14 +10,14 @@ import org.junit.Test
 class TestBundleAssemblerTest {
 
     @Test fun reScrubsEveryFileIncludingRawCapture() {
-        val rawWithSerial = "{\"console\":\"connected to WHOOP 4C1594026 ok\"}"
+        val rawWithSerial = "{\"console\":\"connected to WHOOP 4C0000000 ok\"}"
         val entries = listOf(
             "report.txt" to "clean line".toByteArray(),
             "raw-capture.jsonl" to rawWithSerial.toByteArray())
         val scrubbed = TestBundleAssembler.redactEntries(entries)
         val raw = scrubbed.first { it.first == "raw-capture.jsonl" }.second
         val text = String(raw)
-        assertFalse(text.contains("4C1594026"))
+        assertFalse(text.contains("4C0000000"))
         assertTrue(text.contains("WHOOP <serial>"))
     }
 
@@ -54,14 +54,14 @@ class TestBundleAssemblerTest {
         // would corrupt the PNG). It passes through byte-identical; only text entries are scrubbed.
         val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01, 0x02, 0xFF.toByte())
         val entries = listOf(
-            "report.txt" to "connected to WHOOP 4C1594026 ok".toByteArray(),
+            "report.txt" to "connected to WHOOP 4C0000000 ok".toByteArray(),
             DisplayScreenshot.BUNDLE_NAME to png,
         )
         val scrubbed = TestBundleAssembler.redactEntries(entries)
         val outPng = scrubbed.first { it.first == DisplayScreenshot.BUNDLE_NAME }.second
         assertArrayEquals("the PNG must pass through redaction byte-identical", png, outPng)
         // The text entry was still scrubbed (the serial is gone).
-        assertFalse(String(scrubbed.first { it.first == "report.txt" }.second).contains("4C1594026"))
+        assertFalse(String(scrubbed.first { it.first == "report.txt" }.second).contains("4C0000000"))
     }
 
     @Test fun reviewGateNamesAttachedScreenshot() {

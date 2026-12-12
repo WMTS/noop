@@ -36,12 +36,14 @@ object PhysiologicalSteps {
 
     fun shouldReadCounterPredecessor(segmentIndex: Int): Boolean = segmentIndex == 0
 
-    private const val MIN_MAIN_SLEEP_SECONDS = 3 * 3_600L
+    /** RS-4d (owner, 7 Dec 2026): 2 h 45 min, down from 3 h. A short but real night (2 h 57 min, begun just after
+     *  midnight) started no day, so the previous day ran ~47 h and the short night's day had no Effort or Calories. */
+    private const val MIN_MAIN_SLEEP_SECONDS = 2 * 3_600L + 45 * 60L
 
 
     /**
      * Apply the same user-visible main-vs-nap shape used by the sleep surfaces: only the canonical overnight
-     * group can be MAIN, it must total at least three hours, and every other/twinless-explicit block is NAP.
+     * group can be MAIN, it must total at least 2 h 45 min, and every other/twinless-explicit block is NAP.
      */
     fun classifyForCycle(
         blocks: List<SleepBlock>,

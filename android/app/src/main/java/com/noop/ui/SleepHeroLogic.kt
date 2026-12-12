@@ -4,12 +4,13 @@ import com.noop.analytics.RestScorer
 import com.noop.data.DailyMetric
 import com.noop.data.SleepSession
 
-/** A short Rest state word for the hero gauge — same banding the synthesis hero uses. */
-internal fun sleepScoreWord(score: Double): String = when {
-    score < 50.0 -> "Poor"
-    score < 70.0 -> "Fair"
-    score < 85.0 -> "Good"
-    else -> "Optimal"
+/** A short Rest state word for the hero gauge, same banding the synthesis hero uses. A string resource, so the word is
+ *  translated (R10c). */
+internal fun sleepScoreWordRes(score: Double): Int = when {
+    score < 50.0 -> com.noop.R.string.sleep_band_poor
+    score < 70.0 -> com.noop.R.string.sleep_band_fair
+    score < 85.0 -> com.noop.R.string.sleep_band_good
+    else -> com.noop.R.string.sleep_band_optimal
 }
 
 /**

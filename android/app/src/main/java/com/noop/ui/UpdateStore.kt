@@ -38,7 +38,11 @@ enum class UpdateKind(val storageValue: String) {
      * one means "here is what you just got", this one means "here is what you have not got yet", and
      * giving them the same row would make the bell ambiguous at the moment it matters most.
      */
-    NEW_VERSION("newVersion");
+    NEW_VERSION("newVersion"),
+
+    /** The entered weight and the imported weight are more than [WeightCheck.THRESHOLD_KG] apart (B2-X). Informational:
+     *  it dedupes like the others and links to the Profile page. */
+    WEIGHT_CHECK("weightCheck");
 
     companion object {
         fun fromStorage(raw: String?): UpdateKind =
@@ -111,6 +115,44 @@ object TodayCardDismissal {
     /** Set/clear the dismissed flag for [cardId]. Restore from the inbox passes false. */
     fun setDismissed(ctx: Context, cardId: String, dismissed: Boolean) {
         prefs(ctx).edit().putBoolean(flagKey(cardId), dismissed).apply()
+    }
+}
+
+// MARK: - Weight check (B2-X)
+//
+// The Profile page's red line and the inbox row share one rule: the weight the user entered and the latest imported
+// weight differ by more than 2 kg. The row is posted once per distinct pair, so it does not repeat on every launch.
+object WeightCheck {
+    const val THRESHOLD_KG = 2.0
+    const val DEEP_LINK = "profile"
+    private const val FILE = "noop_weight_check"
+    private const val KEY = "lastPair"
+
+    /** True when [enteredKg] and [importedKg] are further apart than [THRESHOLD_KG]. */
+    fun differs(enteredKg: Double, importedKg: Double?): Boolean =
+        importedKg != null && kotlin.math.abs(enteredKg - importedKg) > THRESHOLD_KG
+
+    /** Post the inbox row for this pair unless it was already announced; clears the memory once they agree again. */
+    fun announceIfNeeded(context: Context, store: UpdateStore, enteredKg: Double, importedKg: Double?) {
+        val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        if (!differs(enteredKg, importedKg)) {
+            if (prefs.contains(KEY)) prefs.edit().remove(KEY).apply()
+            return
+        }
+        val pair = "%.1f|%.1f".format(java.util.Locale.US, enteredKg, importedKg)
+        if (prefs.getString(KEY, null) == pair) return
+        prefs.edit().putString(KEY, pair).apply()
+        store.post(
+            UpdateItem(
+                kind = UpdateKind.WEIGHT_CHECK,
+                title = context.getString(com.noop.R.string.wc_ridge_title),
+                message = context.getString(
+                    com.noop.R.string.wc_ridge_message,
+                    "%.1f".format(java.util.Locale.US, enteredKg), "%.1f".format(java.util.Locale.US, importedKg),
+                ),
+                deepLink = DEEP_LINK,
+            ),
+        )
     }
 }
 
@@ -207,7 +249,7 @@ class UpdateStore private constructor(private val prefs: SharedPreferences) {
         // NEW_VERSION is informational: it dedupes and is evictable like the others. It cannot spam on its
         // own (UpdateAvailability posts once per version), but a user who ignores several releases should
         // not have them crowd out the actionable rows.
-        kind == UpdateKind.READING || kind == UpdateKind.WHATS_NEW || kind == UpdateKind.NEW_VERSION
+        kind == UpdateKind.READING || kind == UpdateKind.WHATS_NEW || kind == UpdateKind.NEW_VERSION || kind == UpdateKind.WEIGHT_CHECK
 
     /** Trim the informational backlog to the newest [MAX_ITEMS]. Actionable rows
      *  ([UpdateKind.DISMISSED_CARD]/[UpdateKind.STRAP_ALERT]) are exempt — only READING/WHATS_NEW are

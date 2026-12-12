@@ -1,5 +1,6 @@
 package com.noop.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,6 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.noop.R
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,8 +63,9 @@ fun screenBackdropSlot(
     skyBehindCards: Boolean,
 ): (@Composable () -> Unit)? = when {
     BackgroundImageStore.isActive -> { { BackgroundImageBackdrop() } }
-    // Fork (Rick): the Indigo theme's ribbed texture, behind the whole screen.
-    IndigoTheme.active && !Palette.isLight -> { { IndigoTextureBackdrop() } }
+    // Side quest #2: under the Ridge shell every page but Today (its hero photo) and Onboarding (its welcome
+    // photo) draws the generated mountain backdrop, seed 42, in place of the time-of-day sky.
+    showDayCycleBackground && ridgeShell -> { { com.noop.ui.ridge.RidgePageBackdrop() } }
     showDayCycleBackground -> { { LiquidScreenSky(fillHeight = skyBehindCards) } }
     else -> null
 }
@@ -70,8 +75,41 @@ fun screenBackdropSlot(
 fun screenBackdropFullBleed(
     showDayCycleBackground: Boolean,
     skyBehindCards: Boolean,
-): Boolean = BackgroundImageStore.isActive || (IndigoTheme.active && !Palette.isLight) ||
-    (showDayCycleBackground && skyBehindCards)
+): Boolean = BackgroundImageStore.isActive || (showDayCycleBackground && skyBehindCards)
+
+/** Today's scaffold `topBackground` slot. Same precedence as [screenBackdropSlot], except the backdrop
+ *  that the "Day-cycle background" setting turns on is the Noop Ridge photograph ([RidgeBackdrop]),
+ *  leaving by [exitPx] of scroll. A custom image still wins. Setting off paints the plain Ridge ground rather
+ *  than the theme canvas, since Today's cards are drawn for the night ground either way. */
+fun todayBackdropSlot(
+    showDayCycleBackground: Boolean,
+    scrollPx: () -> Float,
+    exitPx: () -> Float,
+): (@Composable () -> Unit)? = when {
+    BackgroundImageStore.isActive -> { { BackgroundImageBackdrop() } }
+    showDayCycleBackground -> { { RidgeBackdrop(scrollPx = scrollPx, exitPx = exitPx) } }
+    else -> { { Box(modifier = Modifier.fillMaxSize().background(Ridge.bg100)) } }
+}
+
+/** `fullBleedBackground` for [todayBackdropSlot]: every branch covers the whole viewport behind the
+ *  scroll, so the glass cards show it all the way down. */
+@Suppress("UNUSED_PARAMETER")
+fun todayBackdropFullBleed(showDayCycleBackground: Boolean): Boolean = true
+
+/** The glass Today redesign's backdrop (docs/assets/noop_bckgrnd.jpg, bundled as
+ *  `drawable-nodpi/today_backdrop.webp`): the blue field with amber light ribbons, cropped to fill the
+ *  viewport. Static, so the scaffold rasterises it once like the sky. Decorative — hidden from TalkBack. */
+@Composable
+fun TodayGlassBackdrop(modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(R.drawable.today_backdrop),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .fillMaxSize()
+            .clearAndSetSemantics {},
+    )
+}
 
 /** The reusable liquid sky backdrop for a liquid screen's top region. Drop it into a scaffold's
  *  `topBackground` slot. [height] is the sky band; the sky fades into the theme canvas within it, so the

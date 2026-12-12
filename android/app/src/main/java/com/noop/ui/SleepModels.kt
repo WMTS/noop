@@ -96,6 +96,8 @@ internal data class SleepModel(
     /** Rolling 14-night sleep-debt ledger: Σ(slept − personal need) across the recent
      *  fortnight, with the per-night deltas behind it. Computed once per data change. (#242) */
     val sleepDebtLedger: SleepDebtLedger,
+    /** The per-day sleep debt (minutes) behind [sleepDebt], keyed by day: the Ridge debt chart (F-02) reads it. */
+    val debtByDay: Map<String, Double> = emptyMap(),
 )
 
 /** The night the ◀/▶ chevrons selected: its MAIN session, the day-metric key it resolves to, its

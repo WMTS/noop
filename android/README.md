@@ -1,29 +1,29 @@
-# NOOP — Android
+# Noop Ridge — Android
 
-An **offline WHOOP companion** for Android. NOOP connects directly to a WHOOP 4.0
+An **offline WHOOP companion** for Android (Noop 12.1, Ridge 1.0). Noop connects directly to a WHOOP 4.0
 (and WHOOP 5.0) strap over Bluetooth Low Energy, reads heart rate, R-R intervals,
 battery, and sensor data, and stores everything **locally** on the device. There is
-no NOOP account, hosted server, or telemetry. Network access exists only for explicit,
+no Noop account, hosted server, or telemetry. Network access exists only for explicit,
 default-off features such as the AI Coach and Experimental one-way push to an endpoint
 the user owns.
 
-This is an independent Kotlin / Jetpack Compose reimplementation of the macOS/iOS
-reference app (`Strand/`, Swift). The protocol, framing, and BLE handshake are
-translated from that hardware-verified implementation, not invented here, and kept in
-byte-for-byte parity with it (see the repo root [`AGENTS.md`](../AGENTS.md)).
+It is a Kotlin / Jetpack Compose / Room app with the **Ridge** design: five tabs (Today, Trends, Baseline,
+Sleep, Hub) over one consolidated metrics repository (metricsV2). The protocol, framing and BLE handshake come
+from the hardware-verified community work credited in the root [`ATTRIBUTION.md`](../ATTRIBUTION.md), and are
+pinned by decoder golden tests.
 
 ---
 
 ## Status
 
-NOOP for Android is a **shipped app**, not a draft. It builds in CI (dependency-locked +
+Noop Ridge is a **shipped app**, not a draft. It builds in CI (dependency-locked +
 SHA-256-verified + Room KSP-validated), ships versioned releases, and runs on real devices
 with real users against real **WHOOP 4.0 and 5.0/MG** straps.
 
 **BLE work still needs real hardware, though — a compile proves nothing about the radio.**
 The bond handshake (one confirmed write to the command characteristic), the realtime HR
 stream, the historical (type-47) offload, and the haptic buzz can't be exercised in an
-emulator. Any change on the CoreBluetooth/GATT, offload, or live-HR path must be validated
+emulator. Any change on the GATT, offload, or live-HR path must be validated
 on a phone with Bluetooth **and** an actual strap — say what you tested on hardware. See the
 **Verification checklist** at the bottom.
 
@@ -44,7 +44,7 @@ on a phone with Bluetooth **and** an actual strap — say what you tested on har
 Create `local.properties` in this `android/` directory (it is git-ignored):
 
 ```properties
-sdk.dir=/Users/<you>/Library/Android/sdk
+sdk.dir=/path/to/Android/sdk
 ```
 
 Android Studio writes this for you automatically when you open the project.
@@ -83,12 +83,9 @@ library, BOM, or the Gradle wrapper:
    ```bash
    ./gradlew assembleFullDebug assembleDemoDebug \
      testFullDebugUnitTest testDemoDebugUnitTest
-   ./gradlew -PstagingRelease assembleFullRelease assembleDemoRelease
+   ./gradlew assembleFullRelease          # real release; needs keystore.properties (see Release builds)
+   ./gradlew verifyNoDemoInShippedBuilds
    ```
-
-   After switching branches, add `--no-build-cache --rerun-tasks` to the test run. Gradle can serve
-   generated sources (Room DAOs, KSP output) from the branch you came from, so the suite can run
-   against code you do not have checked out.
 
 Never bypass verification or hand-edit the generated lockfile. For a wrapper upgrade, also obtain
 the binary-distribution SHA-256 from Gradle's official checksum reference and regenerate the wrapper
@@ -96,10 +93,10 @@ JAR/scripts with the target Gradle version.
 
 #### Platform-classified artifacts (why `aapt2` carries one entry per OS)
 
-`com.android.tools.build:aapt2` ships a separate jar per host OS — `-linux.jar`, `-osx.jar`,
-`-windows.jar` — and Gradle only ever resolves the one matching the machine it runs on. Step 2
+`com.android.tools.build:aapt2` ships a separate jar per host OS (`-linux.jar`, `-osx.jar`,
+`-windows.jar`) and Gradle only ever resolves the one matching the machine it runs on. Step 2
 above can therefore only record *that* host's variant, so the checked-in file reflects whichever
-OS last regenerated it. CI runs on Linux, so a Linux-only file makes every macOS build fail at
+OS last regenerated it. A file missing your host's variant fails at
 `:app:processFullDebugResources`:
 
 ```
@@ -152,6 +149,18 @@ The debug APK lands at `app/build/outputs/apk/full/debug/app-full-debug.apk`. (T
 flavors — `full` = the real app, `demo` = preloaded synthetic data; substitute `Demo` for
 `Full` to build that one.)
 
+### Release builds
+
+- **Real release** (`./gradlew assembleFullRelease`): signed with your own key. Put `keystore.properties`
+  (git-ignored, never committed) in this directory with `storeFile`, `storePassword`, `keyAlias` and
+  `keyPassword`. Without it the build refuses to produce a release. The APK lands at
+  `app/build/outputs/apk/full/release/app-full-release.apk`, application id `com.noop.app.ridge`.
+  **Keep the keystore and its passwords safe and backed up: every future update must be signed with the same key.**
+- **Staging release** (`./gradlew -PstagingRelease assembleFullRelease`): signed with the checked-in debug key and
+  suffixed `.staging`, for testing only.
+- **Unit tests**: `./gradlew testFullDebugUnitTest` (and `testDemoDebugUnitTest`). Run `./gradlew syncRoomSchemaSnapshot`
+  on its own first if the Room schema task reports a missing directory.
+
 > **About the wrapper:** `gradle-wrapper.jar`, both wrapper scripts, and the wrapper properties are
 > checked in. The properties pin the Gradle distribution checksum, while CI validates the wrapper
 > JAR. Do not regenerate only one part of the wrapper or substitute an unreviewed binary.
@@ -162,7 +171,7 @@ flavors — `full` = the real app, `demo` = preloaded synthetic data; substitute
 
 ```
 android/
-├── settings.gradle.kts          # rootProject "NOOP", includes :app
+├── settings.gradle.kts          # rootProject "Noop", includes :app
 ├── build.gradle.kts             # root — plugin versions (apply false)
 ├── gradle.properties            # AndroidX on, JVM args
 ├── gradlew / gradlew.bat        # checked-in wrapper launchers
@@ -179,24 +188,25 @@ android/
             ├── NoopApplication.kt
             ├── protocol/        # enums, Crc, Framing, Reassembler, DeviceFamily
             ├── ble/             # WhoopBleClient (BluetoothGatt + scanner), collect + offload
-            ├── data/            # Room entities, DAO, database, repository, backup
-            ├── analytics/       # HRV, recovery, strain, sleep staging, auto-workout, baselines, …
-            ├── ingest/          # CSV / Apple Health / Health Connect import + export
+            ├── data/            # Room entities, DAO, database, repository, backup (.noopbak)
+            ├── analytics/       # HRV, Charge, Effort, Rest, sleep staging, workouts, calories, baselines, …
+            ├── metrics/         # metricsV2: the metric registry and the V2Change switches
+            ├── ingest/          # WHOOP CSV / Health Connect import + CSV export
             ├── oura/ · polar/   # experimental non-WHOOP source decoders
             ├── alarm/ · notif/ · location/ · update/ · widget/ · testcentre/ · ai/
-            └── ui/              # NoopTheme, MainActivity, AppViewModel, Compose screens, NavHost
+            └── ui/              # Ridge theme and tokens, MainActivity, AppViewModel, Compose screens, NavHost
 ```
 
-Root package: `com.noop` · application id: `com.noop.whoop`. Debug builds append `.debug`;
-the `demo` flavor appends `.demo`; the fork staging release appends `.staging` — so all
+Root package: `com.noop` · application id: `com.noop.app.ridge`. Debug builds append `.debug`;
+the `demo` flavor appends `.demo`; the staging release appends `.staging`, so all
 install side-by-side.
 
 ---
 
 ## Permissions & why
 
-NOOP requests the platform permissions its local features need. `INTERNET` supports only
-explicit, default-off network features (the AI Coach and Experimental self-hosted push):
+Noop requests the platform permissions its local features need. `INTERNET` supports only
+the Sage AI coach, the daily update check and the default-off Experimental self-hosted push:
 
 - **`INTERNET`** — lets those opt-in clients reach the endpoint the user selected. It is an
   install-time capability, not evidence of background telemetry; neither feature runs until
@@ -219,8 +229,8 @@ permissions at first launch** before scanning — handle this in the UI permissi
 
 ## BLE contract (must match the strap)
 
-These come from the hardware-verified reference (`Strand/BLE/BLEManager.swift`)
-and are the source of truth for the BLE layer:
+These come from the hardware-verified community protocol work and are pinned by the decoder
+golden tests (`DecoderGoldenTest`). They are the source of truth for the BLE layer:
 
 | Item | Value |
 |---|---|
@@ -232,7 +242,7 @@ and are the source of truth for the BLE layer:
 | WHOOP 5 custom service | `fd4b0001-cce1-4033-93ce-002d5875f58a` |
 | Standard HR service / char | `0x180D` / `0x2A37` (HR + R-R, works **unbonded**) |
 | Battery service / char | `0x180F` / `0x2A19` (percent) |
-| **Bond** | exactly **one confirmed (`writeWithResponse`) write** to the command characteristic — the reference uses `GET_BATTERY_LEVEL`. Its completion callback = bonded. |
+| **Bond** | exactly **one confirmed (`writeWithResponse`) write** to the command characteristic (`GET_BATTERY_LEVEL`). Its completion callback = bonded. |
 
 The framing envelope (verified): `0xAA`, u16 LE length, CRC8(length bytes),
 `[type=35][seq][cmd][payload]`, CRC32 LE. Fragments arriving on the notify
@@ -249,8 +259,8 @@ phone **and** a WHOOP strap.
 
 - [ ] `./gradlew assembleFullDebug` compiles with no errors.
 - [ ] App installs and launches to the main screen without crashing.
-- [ ] Dark NOOP theme renders (surfaceBase `#060A08`, accent `#18C98B`); no white flash on launch.
-- [ ] Navigation between the main tabs works (Today / Sleep / Trends / Coach / Settings, etc.).
+- [ ] The Ridge theme renders (dark, mint accent); no white flash on launch.
+- [ ] Navigation between the five tabs works (Today / Trends / Baseline / Sleep / Hub).
 - [ ] Runtime BLE permission prompt appears on first launch (Android 12+) and is handled.
 
 **On real hardware (phone + WHOOP strap):**
@@ -268,7 +278,7 @@ phone **and** a WHOOP strap.
 
 **Privacy sanity check:**
 
-- [ ] With AI Coach and self-hosted push unconfigured, confirm no HTTP request is made during
+- [ ] With Sage and self-hosted push unconfigured and the update check off (Hub › About), confirm no HTTP request is made during
       launch, BLE collection, offload, analytics, or normal navigation.
 
 ---
@@ -276,9 +286,11 @@ phone **and** a WHOOP strap.
 ## Notes for contributors (BLE)
 
 - The BLE layer is the highest-risk part. Android's `BluetoothGatt` is callback-based and
-  serializes GATT operations differently from CoreBluetooth — queue writes/reads and wait
+  allows one GATT operation at a time: queue writes/reads and wait
   for each callback before issuing the next, or operations will be silently dropped.
 - "Bond" here means the app-level confirmed-write handshake described above, **not**
-  necessarily Android OS pairing (`createBond()`); follow the reference's just-works flow.
-- Keep all timestamps and CRC math byte-exact against the Swift reference — protocol bugs
+  necessarily Android OS pairing (`createBond()`); keep the just-works flow.
+- Keep all timestamps and CRC math byte-exact against the golden fixtures: protocol bugs
   surface as "the strap won't serve data", not as crashes.
+- Never add destructive strap commands (firmware, ship mode, power cycle, trim, fuel-gauge reset). Any new
+  non-trivial command needs a written case for why it is reversible before any code.

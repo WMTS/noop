@@ -96,6 +96,17 @@ data class PaletteTokens(
     // + heroLabel flip with it so the edge stays subtle and the source-badge text stays readable in both.
     val heroFill: Color,
     val heroBorder: Color,
+    // The Today glass surface (docs/assets/noop_UI_x2.png): a translucent navy fill that lets the day-cycle
+    // sky through, graded top → bottom, with a lit top rim fading to a faint lower edge. Light flips it to
+    // frosted white so the glass cards still sit on the warm-paper canvas.
+    val glassFillTop: Color,
+    val glassFillBottom: Color,
+    val glassRimTop: Color,
+    val glassRimBottom: Color,
+    // The serif section-heading accent ("Key Metrics" on Today): peach on dark, a deeper burnt tone on light.
+    val headingAccent: Color,
+    // The warm glow behind the selected bottom-bar tab and along the bar rim above it.
+    val navGlow: Color,
 )
 
 // WHOOP-reset dark palette (gold killed 2026-06-22). Values match StrandPalette.swift's DARK
@@ -127,6 +138,42 @@ val DarkTokens = PaletteTokens(
     titaniumTop = Color(0xFFF1F3F5), titaniumMid = Color(0xFFC9CFD4), titaniumLow = Color(0xFF969DA4), titaniumDeep = Color(0xFF6B737B),
     tipCore = Color(0xFFFFFFFF),
     heroFill = Color(0xCC0D0E14), heroBorder = Color(0x1CFFFFFF),
+    glassFillTop = Color(0xB31F3478), glassFillBottom = Color(0xC7101A45),
+    glassRimTop = Color(0x80B4C8FF), glassRimBottom = Color(0x1FFFFFFF),
+    headingAccent = Color(0xFFF5BE93),
+    navGlow = Color(0xFFFFCB8A),
+)
+
+// Noop Ridge (B-01, Sprint 1): the dark set re-pointed at the Ridge tokens (design/prototype/noop-tokens.css,
+// held in [Ridge]), active whenever BuildConfig.RIDGE_SHELL is on (D-10: dark only). Built from [DarkTokens]
+// so every token Ridge does not define (zones, sleep stages, titanium, the gold aliases, the classic ramps)
+// keeps its existing dark value, and [DarkTokens] itself stays the byte-for-byte StrandPalette.swift twin.
+val RidgeTokens = DarkTokens.copy(
+    surfaceBase = Ridge.bg000, surfaceRaised = Ridge.bg200, surfaceOverlay = Ridge.bg100,
+    surfaceInset = Ridge.bg300, hairline = Ridge.glassStroke, hairlineStrong = Ridge.bg400,
+    textPrimary = Ridge.ink, textSecondary = Ridge.inkMuted, textTertiary = Ridge.inkSubtle,
+    accent = Ridge.brand, accentHover = Ridge.brand, accentMuted = Ridge.brandDeep.copy(alpha = 0.32f),
+    focusRing = Ridge.focusRing,
+    // The five Synthesis state colours carry the 0-100 Charge ramp, so a gauge and the Synthesis slider agree.
+    recovery000 = Ridge.stateDepleted, recovery030 = Ridge.stateLow, recovery055 = Ridge.stateModerate,
+    recovery078 = Ridge.stateGood, recovery100 = Ridge.stateReady,
+    statusPositive = Ridge.brand, statusWarning = Ridge.stateLow, statusCritical = Ridge.stateDepleted,
+    // D-13 (R6): sleep stages in the Ridge stage colours, the same three the Trends sleep card draws; Awake in the
+    // subtle ink so it reads as a neutral against the ground.
+    sleepAwake = Ridge.sleepAwake, sleepLight = Ridge.sleepLight, sleepDeep = Ridge.sleepDeep, sleepREM = Ridge.sleepRem,
+    metricCyan = Ridge.dataBreath, metricPurple = Ridge.dataHrv, metricAmber = Ridge.dataEnergy,
+    metricRose = Ridge.dataHeart,
+    chargeColor = Ridge.charge, chargeDeep = Ridge.chargeDeep, chargeBright = Ridge.charge, chargeGlow = Ridge.charge,
+    effortColor = Ridge.effort, effortDeep = Ridge.effortDeep, effortBright = Ridge.effort, effortGlow = Ridge.effort,
+    restColor = Ridge.rest, restDeep = Ridge.restDeep, restBright = Ridge.rest, restGlow = Ridge.rest,
+    scenicCenter = Ridge.bg200, scenicEdge = Ridge.bg000, scenicStar = Ridge.inkMuted,
+    cardFillTop = Ridge.bg200, cardFillBottom = Ridge.bg100,
+    tipCore = Ridge.ink,
+    // The calm glass card (B-02 spec): bg100 at 0.58 -> 0.72 with the 1dp glass stroke, no glow.
+    heroFill = Ridge.bg100.copy(alpha = 0.72f), heroBorder = Ridge.glassStroke,
+    glassFillTop = Ridge.bg100.copy(alpha = 0.58f), glassFillBottom = Ridge.bg100.copy(alpha = 0.72f),
+    glassRimTop = Ridge.glassHighlight, glassRimBottom = Ridge.glassStroke,
+    headingAccent = Ridge.ink,
 )
 
 val LightTokens = PaletteTokens(
@@ -158,6 +205,10 @@ val LightTokens = PaletteTokens(
     // Frosted WHITE hero in light mode (#1160), subtle dark edge. (Hero text uses the flip-able text*
     // tokens now, so no separate label token is needed.)
     heroFill = Color(0xD9FFFFFF), heroBorder = Color(0x1A000000),
+    glassFillTop = Color(0xE6FFFFFF), glassFillBottom = Color(0xD9FAF7F0),
+    glassRimTop = Color(0xFFFFFFFF), glassRimBottom = Color(0x1A000000),
+    headingAccent = Color(0xFFB0602A),
+    navGlow = Color(0xFFD9893A),
 )
 
 // MARK: - Chart style (data-viz colour mode) + the Classic throwback ramps
@@ -266,31 +317,11 @@ enum class AppearanceMode(val storageValue: String, val label: String) {
     }
 }
 
-/**
- * How heavy the numeral over a gauge is drawn (#2346).
- *
- * `BOLD` is the shipped look and stays the default, so nothing moves for anyone who does not ask. `SOFT`
- * drops to `NoopType.number`'s own default weight, which is what every other number in the app uses.
- *
- * Named for the effect rather than a font weight: the reporter asked for "softer", and the two platforms
- * reach it through different weight vocabularies. Twin of the Apple `GaugeNumeralStyle`.
- */
-enum class GaugeNumeralStyle(val storageValue: String) {
-    BOLD("bold"),
-    SOFT("soft");
-
-    companion object {
-        fun fromStorage(raw: String?): GaugeNumeralStyle =
-            entries.firstOrNull { it.storageValue == raw } ?: BOLD
-    }
-}
-
 /** Theme preference, persisted in `noop_prefs` and mirrored in snapshot state so the toggle is live.
  *  [load] is called once from MainActivity before first composition (no flash); [set] writes + flips. */
 object AppearancePrefs {
     private const val FILE = "noop_prefs"
     private const val KEY = "theme.appearance"
-    private const val GAUGE_KEY = "appearance.gaugeNumerals"
 
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -299,24 +330,8 @@ object AppearancePrefs {
     var mode by mutableStateOf(AppearanceMode.SYSTEM)
         private set
 
-    /**
-     * Gauge numeral weight (#2346). Deliberately NOT in the `.noopbak` whitelist, matching [mode] beside
-     * it: that contract carries profile, units and anything that changes a NUMBER, while a display choice
-     * is device-local. Adding it would touch a byte-identical cross-platform contract for a preference
-     * that means nothing on another device.
-     */
-    var gaugeNumerals by mutableStateOf(GaugeNumeralStyle.BOLD)
-        private set
-
     fun load(ctx: Context) {
         mode = AppearanceMode.fromStorage(prefs(ctx).getString(KEY, AppearanceMode.SYSTEM.storageValue))
-        gaugeNumerals = GaugeNumeralStyle.fromStorage(
-            prefs(ctx).getString(GAUGE_KEY, GaugeNumeralStyle.BOLD.storageValue))
-    }
-
-    fun setGaugeNumerals(ctx: Context, value: GaugeNumeralStyle) {
-        gaugeNumerals = value
-        prefs(ctx).edit().putString(GAUGE_KEY, value.storageValue).apply()
     }
 
     fun set(ctx: Context, value: AppearanceMode) {
@@ -330,8 +345,6 @@ object AppearancePrefs {
 enum class AccentColor(val storageValue: String, val label: String) {
     MINT("mint", "Mint"),
     WHOOP_BLUE("whoopBlue", "WHOOP Blue"),
-    // Fork (Rick): electric blue-violet with a dark ribbed backdrop. See IndigoTheme.
-    INDIGO("indigo", "Indigo"),
     CUSTOM("custom", "Custom");
 
     companion object {
@@ -342,12 +355,10 @@ enum class AccentColor(val storageValue: String, val label: String) {
             entries.firstOrNull { it.storageValue == raw } ?: MINT
 
         /** Parse `#RRGGBB` to a Color, falling back to [fallback] on any malformed value. */
-        fun parseHex(hex: String, fallback: Color): Color {
-            val rgb = hex.trim().removePrefix("#")
-            if (rgb.length != 6 || rgb.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) {
-                return fallback
-            }
-            return Color(("FF" + rgb).toLong(16))
+        fun parseHex(hex: String, fallback: Color): Color = try {
+            Color(("FF" + hex.removePrefix("#").trim()).toLong(16))
+        } catch (e: Exception) {
+            fallback
         }
 
         /** Blend a hex toward white by [amount] (0..1) — the deterministic hover for a custom accent. */
@@ -410,8 +421,6 @@ enum class ThemePreset(
     CLASSIC("classic", "Classic", AccentColor.WHOOP_BLUE, ChartStyle.CLASSIC, true, 100),
     MIDNIGHT("midnight", "Midnight", AccentColor.MINT, ChartStyle.TITANIUM, false, 100),
     FROSTED("frosted", "Frosted", AccentColor.MINT, ChartStyle.TITANIUM, true, 85),
-    // Fork (Rick): Indigo accent, no sky (the ribbed texture replaces it), cards slightly see-through.
-    INDIGO("indigo", "Indigo", AccentColor.INDIGO, ChartStyle.TITANIUM, false, 88),
     CUSTOM("custom", "Custom", null, null, true, 100);
 
     companion object {

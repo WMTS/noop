@@ -293,10 +293,10 @@ private suspend fun autoDetectCandidate(
     // candidates detect(...) does (it reuses detect verbatim) plus the inputs / thresholds / per-window why
     // trace, routed to the .workouts-tagged strap log. Zero-cost when off: one SharedPreferences bool read,
     // and detectTrace is only called on that branch, so the default path runs the untraced detect.
-    val candidates = if (com.noop.testcentre.TestCentre.from(context)
+    if (com.noop.testcentre.TestCentre.from(context)
             .active(com.noop.testcentre.TestDomain.WORKOUTS)
     ) {
-        val (results, trace) = AutoWorkoutDetectorTrace.detectTrace(
+        val (_, trace) = AutoWorkoutDetectorTrace.detectTrace(
             hr = hr,
             restingHR = restingHr,
             gravity = emptyList(),
@@ -329,15 +329,17 @@ private suspend fun autoDetectCandidate(
                 com.noop.testcentre.TestDomain.WORKOUTS,
             )
         }
-        results
-    } else {
-        AutoWorkoutDetector.detect(
-            hr = hr,
-            restingHR = restingHr,
-            gravity = emptyList(), // HR-only MVP (matches iOS passing motion: nil)
-            savedWorkouts = saved,
-        )
     }
+    // BS-x2-1 item 1: the card uses the stricter per-minute rule (detectSessions); the trace and shadow
+    // lines above still describe the older 12-minute rule for comparison. Today only: an earlier window
+    // is no longer re-offered on the card.
+    val todayStartSec = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
+    val candidates = AutoWorkoutDetector.detectSessions(
+        hr = hr,
+        restingHR = restingHr,
+        maxHR = ProfileStore.from(context).hrMax,
+        savedWorkouts = saved,
+    ).filter { it.startSec >= todayStartSec }
     // Honor BOTH historic dismissal stores. The suggestion MVP wrote exact tokens to SharedPreferences;
     // the durable analytics path wrote overlap-aware markers under each computed source. Read both active
     // and archived namespaces so a strap re-pair cannot resurrect a rejected candidate. Card tokens keep

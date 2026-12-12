@@ -64,4 +64,13 @@ object SecurePrefs {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
         }
+
+    /**
+     * Tests only: stands [prefs] in for the encrypted file [fileName]. JVM tests have no Android Keystore, so a test that
+     * stores a key through [com.noop.ai.AiKeyStore] (R10c, the Sage mock-server test) seeds a plain file here first.
+     */
+    @androidx.annotation.VisibleForTesting
+    internal fun useForTest(fileName: String, prefs: SharedPreferences) {
+        cache[fileName] = prefs
+    }
 }

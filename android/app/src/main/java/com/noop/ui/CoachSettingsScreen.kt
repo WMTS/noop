@@ -1,6 +1,8 @@
 package com.noop.ui
 
 import com.noop.R
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +23,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +95,7 @@ fun CoachSettingsScreen(vm: CoachViewModel) {
             CoachConsentCard(vm = vm)
             CoachInstructions(vm = vm)
             MorningBriefCard(vm = vm)
+            if (ridgeShell) RidgeSageSessionActions(vm)
         }
     }
 }
@@ -132,7 +141,42 @@ private fun CoachModelCard(vm: CoachViewModel) {
                 selected = model,
                 onSelect = { vm.selectModel(context, it) },
             )
+            KeyTestRow(vm, provider.displayName)
         }
+    }
+}
+
+/**
+ * I-02 (S0-2, owner at Checkpoint B): an explicit "Test key". Nothing contacts a provider on save (#288); this is the one
+ * deliberate call, a model-list request with no question and none of the user's data, and it says so.
+ */
+@Composable
+private fun KeyTestRow(vm: CoachViewModel, providerName: String) {
+    val context = LocalContext.current
+    val state by vm.keyTest.collectAsStateWithLifecycle()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.sage_test_note, providerName),
+                style = NoopType.footnote, color = Palette.textTertiary, modifier = Modifier.weight(1f),
+            )
+            androidx.compose.material3.TextButton(
+                onClick = { vm.testKey(context) },
+                enabled = state != CoachViewModel.KeyTest.Testing,
+            ) {
+                Text(
+                    stringResource(if (state == CoachViewModel.KeyTest.Testing) R.string.sage_test_testing else R.string.sage_test_key),
+                    color = Palette.accent,
+                )
+            }
+        }
+        val result = when (state) {
+            CoachViewModel.KeyTest.Works -> stringResource(R.string.sage_test_ok, providerName) to Palette.statusPositive
+            CoachViewModel.KeyTest.Rejected -> stringResource(R.string.sage_test_rejected, providerName) to Palette.statusCritical
+            CoachViewModel.KeyTest.Unreachable -> stringResource(R.string.sage_test_unreachable, providerName) to Palette.statusWarning
+            else -> null
+        }
+        result?.let { (text, color) -> Text(text, style = NoopType.footnote, color = color) }
     }
 }
 
@@ -163,6 +207,50 @@ private fun CoachConsentCard(vm: CoachViewModel) {
                 checked = consent,
                 onCheckedChange = { vm.setConsent(context, it) },
             )
+        }
+    }
+    SagePreviewRow(vm)
+}
+
+/**
+ * I-03 (R10a): "Preview what Sage sends" opens the exact text a question would carry now, built by the send path's own
+ * [com.noop.ai.AiCoach.groundingContext], so the preview cannot drift from what is sent.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SagePreviewRow(vm: CoachViewModel) {
+    val context = LocalContext.current
+    val provider by vm.provider.collectAsStateWithLifecycle()
+    val consent by vm.consent.collectAsStateWithLifecycle()
+    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var text by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    androidx.compose.material3.TextButton(onClick = { open = true; text = null }) {
+        Text(stringResource(R.string.sage_preview_button), color = Palette.accent)
+    }
+    if (open) {
+        androidx.compose.runtime.LaunchedEffect(consent) { text = vm.previewGrounding(context) }
+        val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { open = false }, sheetState = sheetState, containerColor = Ridge.bg100) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.sage_preview_title), style = RidgeType.titleLg, color = Ridge.ink)
+                Text(stringResource(R.string.sage_preview_intro, provider.displayName), style = NoopType.subhead, color = Ridge.inkMuted)
+                if (!consent) Text(stringResource(R.string.sage_preview_no_consent), style = NoopType.footnote, color = Ridge.inkMuted)
+                val body = text
+                if (body == null) {
+                    Text(stringResource(R.string.sage_preview_loading), style = NoopType.footnote, color = Ridge.inkSubtle)
+                } else {
+                    Text(
+                        body,
+                        style = NoopType.footnote.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                        color = Ridge.ink,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    )
+                }
+            }
         }
     }
 }
@@ -298,5 +386,45 @@ private fun CoachInstructions(vm: CoachViewModel) {
                 }
             }
         }
+    }
+}
+
+
+/** The board's two session actions at the foot of Sage settings: clear the saved conversation (asks first), and disconnect. */
+@Composable
+private fun RidgeSageSessionActions(vm: CoachViewModel) {
+    val context = LocalContext.current
+    val back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    var confirm by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+        if (confirm) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Ridge.radiusMd))
+                    .background(Ridge.stateDepleted.copy(alpha = 0.08f))
+                    .border(1.dp, Ridge.stateDepleted.copy(alpha = 0.4f), RoundedCornerShape(Ridge.radiusMd))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(stringResource(R.string.coach_clear_conversation_confirm), style = RidgeType.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = Ridge.ink)
+                Text(stringResource(R.string.coach_clear_conversation_message), style = TRN_LEGEND, color = Ridge.inkMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    com.noop.ui.ridge.RidgeButton(stringResource(R.string.jr_ridge_cancel), { confirm = false }, modifier = Modifier.weight(1f), kind = com.noop.ui.ridge.RidgeButtonKind.Secondary)
+                    com.noop.ui.ridge.RidgeButton(stringResource(R.string.coach_clear_action), { vm.clearConversation(); confirm = false }, modifier = Modifier.weight(1f))
+                }
+            }
+        } else {
+            com.noop.ui.ridge.RidgeButton(stringResource(R.string.sage_ridge_clear), { confirm = true }, modifier = Modifier.fillMaxWidth(), kind = com.noop.ui.ridge.RidgeButtonKind.Secondary)
+        }
+        Text(
+            stringResource(R.string.sage_ridge_disconnect), style = RidgeType.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = Ridge.stateDepleted,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Ridge.radiusPill))
+                .clickable { vm.disconnect(context); back?.onBackPressed() }
+                .padding(vertical = 14.dp),
+        )
     }
 }

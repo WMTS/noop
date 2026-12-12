@@ -33,6 +33,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,7 +116,7 @@ private enum class Outcome(
     ),
     Sleep(
         label = uiString(R.string.l10n_insights_screen_rest_b79e5f48), outcomeName = "Rest", higherIsBetter = true, domain = DomainTheme.Rest,
-        pick = { it.efficiency }, format = { "${it.roundToInt()}%" },
+        pick = { efficiencyPercent(it.efficiency) }, format = { "${it.roundToInt()}%" },
     ),
     Rhr(
         label = uiString(R.string.l10n_insights_screen_rhr_04edf9b3), outcomeName = "Resting HR", higherIsBetter = false, domain = DomainTheme.Stress,
@@ -322,8 +324,9 @@ fun InsightsScreen(vm: AppViewModel, onOpenInsightsHub: () -> Unit = {}) {
     val showDayCycleBackground = remember { NoopPrefs.showDayCycleBackground(skyCtx) }
     val skyBehindCards = remember { NoopPrefs.skyBehindCards(skyCtx) }
     LazyScreenScaffold(
-        title = uiString(R.string.l10n_insights_screen_insights_b4510362),
-        subtitle = "Interrogate what affects what.",
+        // R9d: under Ridge, Insights is the Explore / Compare / Intelligence page; this one is the Journal.
+        title = if (ridgeShell) uiString(R.string.hub_journal_title) else uiString(R.string.l10n_insights_screen_insights_b4510362),
+        subtitle = if (ridgeShell) stringResource(R.string.jr_ridge_sub) else "Interrogate what affects what.",
         topBackground = screenBackdropSlot(showDayCycleBackground, skyBehindCards),
         // Sky-behind-cards fills the viewport so the transparent cards reveal the sky the whole way
         // down (Today / Trends / Sleep / metric-detail parity - same two prefs, same two behaviours).
@@ -487,7 +490,8 @@ fun InsightsScreen(vm: AppViewModel, onOpenInsightsHub: () -> Unit = {}) {
 
         // --- Behaviour effects -------------------------------------------------
         // (Always emits one of three branches → one unconditional item, never empty.)
-        item {
+        // B2 Hub2b: under Ridge the effects and the metric relationships live on What moves you (Correlation).
+        if (!ridgeShell) item {
         if (!journalLoaded) {
             NoopCard {
                 Text(
@@ -513,15 +517,15 @@ fun InsightsScreen(vm: AppViewModel, onOpenInsightsHub: () -> Unit = {}) {
         }
         }
 
-        item { Spacer(Modifier.height(Metrics.sectionGap - 20.dp)) }
+        if (!ridgeShell) item { Spacer(Modifier.height(Metrics.sectionGap - 20.dp)) }
 
         // --- Activity Cost (what each activity costs your recovery) ------------
         item { ActivityCostSection(activityCosts) }
 
-        item { Spacer(Modifier.height(Metrics.sectionGap - 20.dp)) }
+        if (!ridgeShell) item { Spacer(Modifier.height(Metrics.sectionGap - 20.dp)) }
 
         // --- Metric relationships ---------------------------------------------
-        item { RelationshipsSection(relationships) }
+        if (!ridgeShell) item { RelationshipsSection(relationships) }
     }
 }
 
@@ -735,28 +739,25 @@ private fun BehaviourSection(
     ranked: List<BehaviorEffect>,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f)) {
-                SectionHeader(
-                    "Behaviour Effects",
-                    overline = "What moves your ${outcome.outcomeName.lowercase(Locale.US)}",
-                )
-            }
-            SegmentedPillControl(
-                items = Outcome.entries.toList(),
-                selection = outcome,
-                label = { it.label },
-                onSelect = onOutcome,
-            )
-        }
+        // SQ9: the heading takes the full width and the outcome pills sit under it. Beside the pills the heading
+        // had a sliver of the row and broke mid-word ("Behavio / r Effects").
+        SectionHeader(
+            "Behaviour Effects",
+            overline = "What moves your ${outcome.outcomeName.lowercase(Locale.US)}",
+        )
+        SegmentedPillControl(
+            items = Outcome.entries.toList(),
+            selection = outcome,
+            label = { it.label },
+            onSelect = onOutcome,
+        )
 
         if (ranked.isEmpty()) {
             NoopCard {
                 Text(
-                    uiString(R.string.l10n_insights_screen_not_enough_overlap_between_your_journal_0ebdd7a2, outcome.outcomeName.lowercase(Locale.US)),
+                    uiString(R.string.l10n_insights_screen_not_enough_overlap_between_your_journal_0ebdd7a2) +
+                        " ${outcome.outcomeName.lowercase(Locale.US)} to measure an effect yet. " +
+                        "Keep logging. Effects need days both with and without each behaviour.",
                     style = NoopType.subhead,
                     color = Palette.textTertiary,
                 )
@@ -940,7 +941,18 @@ private fun ExperimentSection(
     onMark: (Boolean) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
-        SectionHeader(
+        if (ridgeShell) {
+            // B2 Hub2b: the board's "Experiment" head; the setup card carries its own title and LOCAL ONLY chip.
+            if (snapshot != null) {
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                        com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.jr_ridge_experiment))
+                        Text(stringResource(R.string.jr_ridge_exp_title), style = RidgeType.titleSm, color = Ridge.ink)
+                    }
+                    Text(snapshot.phaseLabel, style = TRN_LEGEND, color = Ridge.brand)
+                }
+            }
+        } else SectionHeader(
             "Personal Experiment",
             overline = "N-of-1 protocol",
             trailing = snapshot?.phaseLabel ?: "Setup",
@@ -984,7 +996,9 @@ private fun ExperimentSetupCard(
                 Text(uiString(R.string.l10n_insights_screen_run_a_clean_personal_test_4da69781), style = NoopType.headline, color = Palette.textPrimary)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    uiString(R.string.l10n_insights_screen_pick_one_behaviour_you_log_one_bd34090e),
+                    uiString(R.string.l10n_insights_screen_pick_one_behaviour_you_log_one_bd34090e) +
+                        " compares the days you log the behaviour against your behaviour-free " +
+                        "days before the start.",
                     style = NoopType.subhead,
                     color = Palette.textSecondary,
                 )
@@ -1008,7 +1022,9 @@ private fun ExperimentSetupCard(
                 )
             }
             ExperimentField("Outcome") {
-                SegmentedPillControl(
+                if (ridgeShell) com.noop.ui.ridge.RidgeSegmentedPills(
+                    items = Outcome.entries.toList(), selected = outcome, onSelect = onOutcome, label = { it.label }, fill = false,
+                ) else SegmentedPillControl(
                     items = Outcome.entries.toList(),
                     selection = outcome,
                     label = { it.label },
@@ -1016,7 +1032,9 @@ private fun ExperimentSetupCard(
                 )
             }
             ExperimentField("Window") {
-                SegmentedPillControl(
+                if (ridgeShell) com.noop.ui.ridge.RidgeSegmentedPills(
+                    items = ExperimentLength.entries.toList(), selected = length, onSelect = onLength, label = { it.label }, fill = true,
+                ) else SegmentedPillControl(
                     items = ExperimentLength.entries.toList(),
                     selection = length,
                     label = { it.label },
@@ -1281,8 +1299,9 @@ private fun ExperimentBehaviourPicker(
 /**
  * Behaviours the user actually has data for: distinct logged journal questions
  * (`behaviours.keys`) ∪ imported-export questions, minus the catalog's hidden set.
- * The full catalog resolver includes starter questions without history. Experiment eligibility
- * instead includes only behaviours with history and excludes hidden questions.
+ * Triage fix (a)/(b): we do NOT route this through `mergeJournalCatalog`, which would
+ * inject the whole starter catalog (and re-surface hidden behaviours), so only
+ * behaviours with real history are eligible, and the empty-state guard is real.
  */
 private fun experimentCandidates(
     behaviours: Map<String, Set<String>>,
@@ -1740,3 +1759,100 @@ private fun relationshipSentence(rel: Relationship): String {
  *  reads mint and strong negative reads red. Maps r∈[-1,1] → 0…1 of the scale. */
 private fun correlationColor(r: Double): Color =
     Palette.sample(Palette.recoveryStops, ((r + 1.0) / 2.0).toFloat())
+
+
+// MARK: - Ridge correlation view (B2 Hub2b)
+
+/**
+ * The What moves you page's Correlation view (WhatMovesYou.dc.html): the curated metric relationships the Journal used to
+ * end with, then the behaviour effects it also carried. It reads the journal and daily history the same way the Journal
+ * does, so the figures are the ones that screen showed.
+ */
+@Composable
+internal fun RidgeCorrelationView(vm: AppViewModel) {
+    val days by vm.recentDays.collectAsStateWithLifecycle()
+    var behaviours by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
+    var controls by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
+    var numeric by remember { mutableStateOf<Map<String, Map<String, Double>>>(emptyMap()) }
+    var loaded by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(days) {
+        val entries = mergeJournalEntries(
+            vm.repo.journal("my-whoop", "0000-01-01", "9999-12-31"),
+            vm.repo.journal(JOURNAL_DEVICE_ID, "0000-01-01", "9999-12-31"),
+        )
+        val yes = mutableMapOf<String, MutableSet<String>>()
+        val no = mutableMapOf<String, MutableSet<String>>()
+        val num = mutableMapOf<String, MutableMap<String, Double>>()
+        for (e in entries) {
+            (if (e.answeredYes) yes else no).getOrPut(e.question) { mutableSetOf() }.add(e.day)
+            e.numericValue?.let { v -> num.getOrPut(e.question) { mutableMapOf() }[e.day] = v }
+        }
+        behaviours = yes.mapValues { it.value.toSet() }
+        controls = no.mapValues { it.value.toSet() }
+        numeric = num.mapValues { it.value.toMap() }
+        loaded = true
+    }
+    val model = remember(days, behaviours, controls, numeric) { buildModel(days, behaviours, controls, numeric) }
+    val relationships = remember(model) { computeRelationships(model) }
+    var outcome by remember { mutableStateOf(Outcome.Recovery) }
+    val ranked = remember(model, outcome) { rankEffects(model, outcome) }
+    androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(Ridge.space3)) {
+        androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp)) {
+            com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.wmy_ridge_pearson))
+            Text(stringResource(R.string.wmy_ridge_relationships), style = RidgeType.titleSm.copy(fontSize = 24.sp, lineHeight = 28.sp), color = Ridge.ink)
+        }
+        if (relationships.isEmpty()) {
+            com.noop.ui.RidgeAboutCard(stringResource(R.string.wmy_ridge_none_title), stringResource(R.string.wmy_ridge_no_pairs))
+        } else {
+            com.noop.ui.ridge.GlassCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 10.dp)) {
+                androidx.compose.foundation.layout.Column {
+                    relationships.forEachIndexed { i, rel ->
+                        if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Ridge.glassStroke))
+                        RidgeRelationshipRow(rel)
+                    }
+                }
+            }
+        }
+        if (loaded && behaviours.isNotEmpty()) {
+            Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = Ridge.space2)) {
+                com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.wmy_ridge_exploratory))
+                Text(stringResource(R.string.wmy_ridge_effects), style = RidgeType.titleSm.copy(fontSize = 24.sp, lineHeight = 28.sp), color = Ridge.ink)
+            }
+            com.noop.ui.ridge.RidgeSegmentedPills(
+                items = Outcome.entries.toList(), selected = outcome, onSelect = { outcome = it },
+                label = { it.label }, fill = true,
+            )
+            if (ranked.isEmpty()) {
+                com.noop.ui.RidgeAboutCard(stringResource(R.string.wmy_ridge_none_title), stringResource(R.string.wmy_ridge_no_effects))
+            } else {
+                ranked.forEach { e -> EffectCard(e, outcome) }
+            }
+        }
+    }
+}
+
+/** One relationship: the pair and its r with a p note, a bar centred on zero, and the plain-language line. */
+@Composable
+private fun RidgeRelationshipRow(rel: Relationship) {
+    val c = if (rel.r >= 0) Ridge.brand else Ridge.stateLow
+    androidx.compose.foundation.layout.Column(Modifier.padding(vertical = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
+            Text(rel.title, style = RidgeType.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontSize = 14.sp), color = Ridge.ink, modifier = Modifier.weight(1f))
+            Text(
+                stringResource(R.string.wmy_ridge_r, String.format(Locale.US, "%.2f", rel.r), stringResource(if (rel.significant) R.string.wmy_ridge_p_sig else R.string.wmy_ridge_p_exp)),
+                style = TRN_LEGEND.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = Ridge.inkMuted,
+            )
+        }
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().height(6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(Ridge.glassFillStrong)) {
+            val frac = abs(rel.r).coerceIn(0.0, 1.0).toFloat()
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterEnd) {
+                if (rel.r < 0) Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(c))
+            }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(Ridge.inkSubtle))
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                if (rel.r >= 0) Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(c))
+            }
+        }
+        Text(rel.blurb, style = TRN_LEGEND, color = Ridge.inkMuted)
+    }
+}

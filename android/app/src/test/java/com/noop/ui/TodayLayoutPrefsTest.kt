@@ -60,11 +60,12 @@ class TodayLayoutPrefsTest {
         assertEquals(TodaySection.entries.size, decoded.size)
         assertEquals(
             listOf(
-                // hero(0), liveSession(1), workouts(4) all precede heartRate(5) in default order, so all
-                // insert before the saved heartRate, in default order among themselves:
-                TodaySection.HERO, TodaySection.LIVE_SESSION, TodaySection.WORKOUTS,
+                // hero(0), liveSession(1) precede heartRate(4) in the default order, so both insert before the saved
+                // heartRate; workouts(5) follows it, so it goes before the first saved section after it
+                // (recoveryVitals, 6):
+                TodaySection.HERO, TodaySection.LIVE_SESSION,
                 TodaySection.HEART_RATE, TodaySection.SYNTHESIS, TodaySection.KEY_METRICS,
-                TodaySection.RECOVERY_VITALS,
+                TodaySection.WORKOUTS, TodaySection.RECOVERY_VITALS,
                 TodaySection.YOUR_CARDS, TodaySection.MENSTRUAL_CYCLE, TodaySection.JOURNAL,
                 TodaySection.ADDED_CARDS,
             ),
@@ -146,5 +147,16 @@ class TodayLayoutPrefsTest {
             ),
             raws,
         )
+    }
+
+    @Test
+    fun `an unsaved layout hides only the Start session entry`() {
+        assertEquals(listOf(TodaySection.LIVE_SESSION), TodayLayoutPrefs.decodeHidden(TodayLayoutPrefs.DEFAULT_HIDDEN))
+    }
+
+    @Test
+    fun `a saved empty hidden list shows every section`() {
+        // The editor writes "" when nothing is hidden, which must not fall back to the default.
+        assertEquals(emptyList<TodaySection>(), TodayLayoutPrefs.decodeHidden(""))
     }
 }

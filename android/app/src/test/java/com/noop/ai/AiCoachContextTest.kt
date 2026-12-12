@@ -113,7 +113,7 @@ class AiCoachContextTest {
         // Real figures, exactly as buildContext formats them.
         assertTrue("daily recovery", ctx.contains("charge 67%"))
         assertTrue("daily strain", ctx.contains("effort 12.3"))
-        assertTrue("daily sleep", ctx.contains("rest 7.5h"))
+        assertTrue("daily sleep", ctx.contains("asleep 7.5h"))
         assertTrue("daily HRV", ctx.contains("HRV 65ms"))
         assertTrue("daily RHR", ctx.contains("RHR 52bpm"))
         assertTrue(
@@ -145,7 +145,7 @@ class AiCoachContextTest {
         // the point — it is what catches a field silently dropping out of the line.
         assertTrue(
             "daily dashes",
-            ctx.contains("charge -, effort -, rest 7h, deep -, REM -, light -, eff -, HRV -, RHR -"),
+            ctx.contains("charge -, effort -, asleep 7h, deep -, REM -, light -, eff -, HRV -, RHR -"),
         )
         assertTrue("latest snapshot n/a", ctx.contains("charge n/a, effort n/a"))
         // Never an invented score: no digit ever follows "recovery " or "HRV ".

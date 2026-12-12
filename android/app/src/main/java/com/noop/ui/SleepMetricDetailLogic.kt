@@ -4,6 +4,9 @@ import androidx.compose.ui.graphics.Color
 import com.noop.analytics.RestScorer
 import com.noop.analytics.SleepDebt
 import com.noop.data.DailyMetric
+import com.noop.metrics.MetricsV2
+import com.noop.metrics.V2Change
+import com.noop.metrics.oneSleepNeedHours
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.max
@@ -37,10 +40,20 @@ internal fun buildSleepMetricPoints(
     key: String,
     imported: ImportedSleepSeries = ImportedSleepSeries(),
     napSleepMinByDay: Map<String, Double> = emptyMap(),
+    // R9a V2-1 (S0-3): Hours vs needed and debt measure against the one need, with this age.
+    oneNeed: Boolean = MetricsV2.on(V2Change.ONE_SLEEP_NEED),
+    oneNeedAge: Int? = null,
+    // R9c (#54): with V2-9 on, Consistency's page plots the tile's per-night bedtime score, not a duration spread.
+    consistencyByNight: List<Pair<String, Double>>? = null,
 ): List<Pair<String, Double>> {
+    if (key == "consistency" && consistencyByNight != null && MetricsV2.on(V2Change.CONSISTENCY_PER_NIGHT)) {
+        return consistencyByNight
+    }
+    val asleepByDay = if (oneNeed) days.associate { it.day to it.totalSleepMin } else emptyMap()
+    fun oneNeedMin(day: String): Double = oneSleepNeedHours(asleepByDay, LocalDate.parse(day), oneNeedAge) * 60.0
     val needMin = max(450.0, days.mapNotNull { it.totalSleepMin?.takeIf { m -> m > 0.0 } }.average().let { if (it.isNaN()) 480.0 else it })
     if (key == "sleep_debt") {
-        val debtNeedMin = RestScorer.personalizedNeedHours(
+        val debtNeedMin = if (oneNeed && days.isNotEmpty()) oneNeedMin(days.last().day) else RestScorer.personalizedNeedHours(
             days.mapNotNull { it.totalSleepMin?.let { minutes -> minutes / 60.0 } }, null,
         ) * 60.0
         return SleepDebt.debtSeries(
@@ -61,7 +74,7 @@ internal fun buildSleepMetricPoints(
             // sleep_performance series carries) — not a local hours-vs-need approximation. Keeps the
             // graph and the score in agreement. (#614 follow-up)
             "performance" -> RestScorer.restFromDaily(d)?.takeIf { it in 0.0..100.0 }
-            "efficiency"  -> d.efficiency?.let { if (it <= 1.0) it * 100.0 else it }
+            "efficiency"  -> efficiencyPercent(d.efficiency)
             "consistency" -> {
                 val idx = days.indexOf(d)
                 val lo = max(0, idx - 13)
@@ -72,7 +85,9 @@ internal fun buildSleepMetricPoints(
                     (100.0 * (1.0 - sd / 90.0)).coerceIn(0.0, 100.0)
                 }
             }
-            "hours_vs_needed" -> d.totalSleepMin?.takeIf { it > 0.0 }?.let { minOf(100.0, it / needMin * 100.0) }
+            "hours_vs_needed" -> d.totalSleepMin?.takeIf { it > 0.0 }?.let {
+                minOf(100.0, it / (if (oneNeed) oneNeedMin(d.day) else needMin) * 100.0)
+            }
             "restorative" -> {
                 val dp = d.deepMin ?: return@mapNotNull null
                 val rm = d.remMin ?: return@mapNotNull null

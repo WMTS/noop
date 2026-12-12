@@ -1,6 +1,9 @@
 package com.noop.ui
 
 import com.noop.R
+import androidx.annotation.StringRes
+import com.noop.ui.ridge.RidgeAccordionCard
+import com.noop.ui.ridge.RidgeSheetPage
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,11 +19,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
@@ -62,21 +65,23 @@ import androidx.compose.ui.unit.dp
  * exactly so the three platforms stay in lockstep.
  */
 private enum class PrimerSection(
+    @StringRes val eyebrowRes: Int,
     val title: String,
     val body: String,
     val icon: ImageVector,
 ) {
     SLEEP(
+        eyebrowRes = R.string.primer_eyebrow_sleep,
         title = uiString(R.string.l10n_how_noop_works_screen_how_your_sleep_is_sorted_6a8e82e0),
         body = "NOOP picks your main sleep as your longest real block, and (once it has " +
             "learned your usual hours) the one nearest your normal sleep time. Everything " +
-            "else that day is a nap. NOOP Runner also ends the night when your strap sees you walking and " +
-            "your heart rate does not settle back to sleeping levels. You can always edit bed and wake times.",
+            "else that day is a nap. You can always edit bed and wake times.",
         icon = Icons.Filled.Bedtime,
     ),
     SCORES(
+        eyebrowRes = R.string.primer_eyebrow_scores,
         title = uiString(R.string.l10n_how_noop_works_screen_how_your_scores_work_21a0e2be),
-        body = "Charge, Effort and Sleep (the Rest score in some screens) are scored on your own device from your strap data. " +
+        body = "Charge, Effort and Rest are scored on your own device from your strap data. " +
             "Charge needs about four nights of sleep to learn your baseline (that's \"Calibrating\", " +
             "counted as nights of 4 on the ring), and keeps sharpening over your first couple of weeks. " +
             "On a WHOOP 5 or MG the strap banks little history, so that count can sit at 0 of 4 until you " +
@@ -85,6 +90,7 @@ private enum class PrimerSection(
         icon = Icons.Filled.Insights,
     ),
     SCORE_RECIPE(
+        eyebrowRes = R.string.primer_eyebrow_scores,
         title = uiString(R.string.l10n_how_noop_works_screen_how_your_scores_are_computed_1b2d6c30),
         body = "Charge weighs five signals against your own baseline: your overnight HRV matters most, " +
             "then your resting heart rate, how well you slept, your breathing rate, and how far your skin " +
@@ -96,31 +102,24 @@ private enum class PrimerSection(
             "point contribution.",
         icon = Icons.Filled.Calculate,
     ),
-    // Fork (Rick): how NOOP Runner measures runs and workouts.
-    RUNNING(
-        title = "How runs and workouts are measured",
-        body = "Distance is your GPS route, with standing-still wobble smoothed out (each fix is averaged " +
-            "with the two before it and distance only builds after you move 4 m). On an indoor track, GPS is " +
-            "off and distance is the laps you tap times your track's lap length. Runs and walks with a " +
-            "distance get calories from the ACSM running and walking equations, about 1 kcal per kg per km " +
-            "running and half that walking, plus a climbing term from the elevation the barometer (or GPS) " +
-            "recorded. Without a distance, calories come from heart rate. Heart-rate zones are a percentage " +
-            "of your max heart rate, or, if you turn it on in Settings > Runner heart rate, of your heart-rate " +
-            "reserve (resting to max, using your strap's 7-day resting heart rate). Max heart rate is the age " +
-            "formula (208 - 0.7 x age) until you set one, and NOOP Runner suggests one from the highest heart " +
-            "rate you held for 15 seconds in a workout. With a chest strap chosen in Settings, workout heart rate " +
-            "comes from the strap while it is connected and from the WHOOP otherwise. Strava uploads send the same " +
-            "heart rate, laps and route as a TCX file. The HR alert can watch a ceiling, a floor or both; the floor " +
-            "waits out your warm-up and interval rest steps. Each recorded workout lists how its numbers were worked out.",
-        icon = Icons.AutoMirrored.Filled.DirectionsRun,
-    ),
     RECORDING(
+        eyebrowRes = R.string.primer_eyebrow_recording,
         title = uiString(R.string.l10n_how_noop_works_screen_what_recording_means_b896c422),
         body = "When your strap is connected NOOP is saving data live. \"Last synced\" tells " +
             "you how fresh it is. If it says \"Not recording\", reconnect.",
         icon = Icons.Filled.Sensors,
     ),
+    // RS-1-1 item 3 (About.dc.html): what runs on the phone, and the only paths off it. Every network path the app
+    // has is named here (Sage, Health Connect, exported backups, the self-hosted push, the update check), so the
+    // page never promises more privacy than the code keeps.
+    ON_DEVICE(
+        eyebrowRes = R.string.primer_eyebrow_on_device,
+        title = uiString(R.string.primer_on_device_title),
+        body = uiString(R.string.primer_on_device_body),
+        icon = Icons.Filled.PhoneAndroid,
+    ),
     PROVENANCE(
+        eyebrowRes = R.string.primer_eyebrow_sources,
         title = uiString(R.string.l10n_how_noop_works_screen_where_your_numbers_come_from_e169963a),
         body = "A badge shows whether a number was scored on-device by NOOP, or imported " +
             "from Whoop or Apple Health.",
@@ -133,10 +132,26 @@ private enum class PrimerSection(
             SLEEP -> Palette.metricPurple        // sleep world
             SCORES -> Palette.accent             // the daily scores' gold
             SCORE_RECIPE -> Palette.chargeColor  // the Charge world the recipe explains
-            RUNNING -> Palette.accent            // Fork: runs and workouts
             RECORDING -> Palette.metricCyan      // live / sensor signal
+            ON_DEVICE -> Palette.metricCyan      // the phone itself, beside recording
             PROVENANCE -> Palette.metricCyan     // the By-Day provenance badge tint
         }
+}
+
+/** B2 Hub5b: the primer's intro and accordion sections, hosted under the About NOOP tabs (no page chrome of their own). */
+@Composable
+internal fun HowNoopWorksBody() {
+    Column(verticalArrangement = Arrangement.spacedBy(Ridge.space4)) {
+        IntroCard()
+        PrimerSection.values().forEachIndexed { i, section ->
+            RidgeAccordionCard(
+                eyebrow = stringResource(section.eyebrowRes),
+                title = section.title,
+                icon = section.icon,
+                initiallyExpanded = i == 0,
+            ) { Text(section.body, style = RidgeType.body, color = Ridge.inkMuted) }
+        }
+    }
 }
 
 /**
@@ -146,6 +161,30 @@ private enum class PrimerSection(
 @Composable
 fun HowNoopWorksScreen(onClose: () -> Unit) {
     val scroll = rememberScrollState()
+
+    if (ridgeShell) {
+        // SQ9 S1: a Ridge page, the five primer sections as accordions (the first open).
+        RidgeSheetPage(
+            eyebrow = stringResource(R.string.nav_hub),
+            title = uiString(R.string.l10n_how_noop_works_screen_how_noop_works_3396b27a),
+            subtitle = uiString(R.string.l10n_how_noop_works_screen_sleep_scores_recording_where_your_numbers_1b3e981f),
+            backDescription = uiString(R.string.l10n_how_noop_works_screen_close_bbfa773e),
+            onClose = onClose,
+            scroll = scroll,
+        ) {
+            IntroCard()
+            PrimerSection.values().forEachIndexed { i, section ->
+                RidgeAccordionCard(
+                    eyebrow = stringResource(section.eyebrowRes),
+                    title = section.title,
+                    icon = section.icon,
+                    initiallyExpanded = i == 0,
+                ) { Text(section.body, style = RidgeType.body, color = Ridge.inkMuted) }
+            }
+            FooterNote()
+        }
+        return
+    }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Palette.surfaceBase) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -224,7 +263,9 @@ private fun IntroCard() {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Overline("The one rule")
             Text(
-                uiString(R.string.l10n_how_noop_works_screen_noop_never_shows_you_a_number_d1db9958),
+                uiString(R.string.l10n_how_noop_works_screen_noop_never_shows_you_a_number_d1db9958) +
+                    " it tells you why and what to do next. Everything here runs on your " +
+                    "device, from your strap.",
                 style = NoopType.subhead,
                 color = Palette.textSecondary,
             )

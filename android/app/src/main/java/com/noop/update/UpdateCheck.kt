@@ -2,6 +2,7 @@ package com.noop.update
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -12,9 +13,9 @@ import java.net.URL
  * anything.
  *
  * TWO callers share this, and the distinction matters to anyone auditing what the app does on its own:
- *  - the Settings button, which runs only when tapped;
+ *  - the Hub > About "Check for updates" button (RS-1-1; it was in Settings), which runs only when tapped;
  *  - [UpdateWatch], the #1659 daily check, which runs at most once a day after onboarding and the Terms
- *    gate. It is ON by default and switching it off in Settings stops the request entirely.
+ *    gate. It is ON by default and switching it off in Hub > About stops the request entirely.
  *
  * This header previously said the read happened ONLY on a tap. That stopped being true the moment the
  * automatic caller was added, and a false claim here is worse than none: it is the file someone opens to
@@ -24,7 +25,9 @@ import java.net.URL
  */
 object UpdateCheck {
 
-    private const val ENDPOINT = "https://api.github.com/repos/ryanbr/noop/releases/latest"
+    // The Ridge releases repo. The list endpoint, not `/releases/latest`: that one skips pre-releases, and the
+    // Ridge betas are published as pre-releases. GitHub returns the list newest first.
+    private const val ENDPOINT = "https://api.github.com/repos/eccentricmeerkat/noopridge/releases?per_page=5"
 
     sealed interface Result {
         data class UpToDate(val version: String) : Result
@@ -32,12 +35,25 @@ object UpdateCheck {
         object Failed : Result
     }
 
+    /**
+     * Classify the releases list against [currentVersion]. A repo with no published release (an empty list, or only
+     * drafts) has nothing newer than this build, so it is [Result.UpToDate], not a failure. Malformed JSON throws, and
+     * [check] turns that into [Result.Failed].
+     */
+    internal fun classify(body: String, currentVersion: String): Result {
+        val list = JSONArray(body)
+        val json = (0 until list.length()).map { list.getJSONObject(it) }.firstOrNull { !it.optBoolean("draft") }
+            ?: return Result.UpToDate(currentVersion)
+        val latest = json.getString("tag_name").removePrefix("v")
+        val url = json.getString("html_url")
+        val notes = cleanNotes(json.optString("body", ""))
+        return if (isNewer(latest, currentVersion)) Result.Available(latest, url, notes) else Result.UpToDate(latest)
+    }
+
     /** Fetch the latest release and classify it against [currentVersion]. Never throws — any error
      *  (offline, rate-limited, malformed) resolves to [Result.Failed] so the caller shows a calm
      *  "try again" rather than crashing. */
     suspend fun check(currentVersion: String): Result = withContext(Dispatchers.IO) {
-        // Fork (Rick): NOOP Runner compares its own build number with the fork's, not NOOP's releases.
-        com.noop.intervals.RunnerUpdate.check(currentVersion)?.let { return@withContext it }
         runCatching {
             val conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 12_000
@@ -46,12 +62,7 @@ object UpdateCheck {
             }
             try {
                 if (conn.responseCode != 200) return@runCatching Result.Failed
-                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                val latest = json.getString("tag_name").removePrefix("v")
-                val url = json.getString("html_url")
-                val notes = cleanNotes(json.optString("body", ""))
-                if (isNewer(latest, currentVersion)) Result.Available(latest, url, notes)
-                else Result.UpToDate(latest)
+                classify(conn.inputStream.bufferedReader().use { it.readText() }, currentVersion)
             } finally {
                 conn.disconnect()
             }

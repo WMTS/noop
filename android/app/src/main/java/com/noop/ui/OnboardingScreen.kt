@@ -6,6 +6,8 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import com.noop.data.DataBackup
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.health.connect.client.HealthConnectClient
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,9 +94,19 @@ import kotlinx.coroutines.withContext
 // the app shell. It uses the same AppViewModel/Repository/BLE client as the app itself.
 
 @Composable
-fun OnboardingScreen(viewModel: AppViewModel, onFinished: () -> Unit) {
+fun OnboardingScreen(
+    viewModel: AppViewModel,
+    onFinished: () -> Unit,
+    // R8a (H-02): under the Ridge shell the Terms step is part of the wizard; the caller saves the acceptance.
+    termsAccepted: Boolean = true,
+    onTermsAccepted: () -> Unit = {},
+) {
+    if (ridgeShell) {
+        RidgeOnboardingFlow(viewModel, termsAccepted, onTermsAccepted, onFinished)
+        return
+    }
     val context = LocalContext.current
-    val pages = remember { OnboardingPage.entries }
+    val pages = remember { OnboardingPage.entries.filterNot { it.ridgeOnly } }
     // rememberSaveable so a config change (rotation, dark-mode, font-scale, locale,
     // multi-window) doesn't recreate the Activity and throw the user back to page 1.
     var pageIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -193,6 +206,7 @@ fun OnboardingScreen(viewModel: AppViewModel, onFinished: () -> Unit) {
                     OnboardingPage.Notifications -> NotificationsStep()
                     OnboardingPage.Appearance -> AppearanceStep()
                     OnboardingPage.Done -> DoneStep()
+                    else -> Unit
                 }
             }
 
@@ -218,7 +232,132 @@ fun OnboardingScreen(viewModel: AppViewModel, onFinished: () -> Unit) {
     }
 }
 
-private enum class OnboardingPage(val ctaRes: Int) {
+/**
+ * The Ridge first run (R8a, H-01 / H-02): [RIDGE_ONBOARDING_PAGES] in the Ridge wizard shell. The step is saved as it
+ * changes and restored on the next launch ([ridgeResumeIndex]); permissions are asked as the user leaves the step
+ * that explains them, exactly as v10 does, and every such step comes after Terms.
+ */
+@Composable
+private fun RidgeOnboardingFlow(
+    viewModel: AppViewModel,
+    termsAccepted: Boolean,
+    onTermsAccepted: () -> Unit,
+    onFinished: () -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = remember { NoopPrefs.of(context) }
+    val pages = RIDGE_ONBOARDING_PAGES
+    val live by viewModel.live.collectAsState()
+    var pageIndex by rememberSaveable {
+        mutableIntStateOf(ridgeResumeIndex(prefs.getString(KEY_RIDGE_ONBOARDING_PAGE, null), pages, termsAccepted))
+    }
+    val page = pages[pageIndex]
+    LaunchedEffect(page) { prefs.edit().putString(KEY_RIDGE_ONBOARDING_PAGE, page.name).apply() }
+
+    fun next() { pageIndex = ridgeNextIndex(pageIndex, pages, termsAccepted, live.bonded) }
+    fun back() { pageIndex = ridgeBackIndex(pageIndex, pages, termsAccepted, live.bonded) }
+    fun complete() {
+        prefs.edit().remove(KEY_RIDGE_ONBOARDING_PAGE).apply()
+        viewModel.promoteBackgroundConnectionIfActive()
+        onFinished()
+    }
+
+    val blePerms = remember { blePermissions() }
+    val bleAdvanceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { next() }
+    val notifAdvanceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { next() }
+
+    // Takes the step it was tapped on: a function reference read the page it was created with, which Compose may
+    // keep across steps (the Done step's CTA ran an earlier step's handler).
+    fun advance(from: OnboardingPage) {
+        when (from) {
+            OnboardingPage.Bluetooth -> {
+                val granted = blePerms.all {
+                    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+                }
+                if (!granted) { bleAdvanceLauncher.launch(blePerms); return }
+            }
+            OnboardingPage.Notifications -> {
+                val needsNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                if (needsNotif) { notifAdvanceLauncher.launch(Manifest.permission.POST_NOTIFICATIONS); return }
+            }
+            OnboardingPage.RidgeFirstNights, OnboardingPage.Done -> { complete(); return }
+            // R9a V2-7 (#27): Save & continue on About you keeps the age shown, so it counts as entered; Skip
+            // leaves no age.
+            OnboardingPage.Profile -> ProfileStore.from(context).let { if (!it.ageEntered) it.setAge(it.age) }
+            else -> {}
+        }
+        next()
+    }
+
+    BackHandler(enabled = pageIndex > 0) { back() }
+
+    val total = pages.size
+    when (page) {
+        OnboardingPage.RidgeWelcome -> RidgeWelcomeStep(total, onGetStarted = { next() })
+        OnboardingPage.RidgeIntro -> RidgeIntroStep(total, onBack = { back() }, onContinue = { next() })
+        OnboardingPage.RidgeAims -> RidgeAimsStep(pageIndex, total, onBack = { back() }, onNext = { next() })
+        OnboardingPage.RidgeNumbers -> RidgeNumbersStep(pageIndex, total, onBack = { back() }, onNext = { next() })
+        OnboardingPage.RidgeSynthesis -> RidgeSynthesisStep(pageIndex, total, onBack = { back() }, onNext = { next() })
+        OnboardingPage.RidgeStrap -> RidgeStrapStep(
+            viewModel, pageIndex, total, onBack = { back() }, onNext = { next() },
+            onSkip = { pageIndex = pages.lastIndex },
+        )
+        OnboardingPage.RidgeCoach -> RidgeCoachStep(
+            pageIndex, total, onBack = { back() }, onNext = { next() }, onSkip = { pageIndex = pages.lastIndex },
+        )
+        OnboardingPage.RidgeFirstNights -> RidgeFirstNightsStep(pageIndex, total, onBack = { back() }, onFinish = { complete() })
+        OnboardingPage.RidgeTerms -> RidgeTermsStep(
+            index = pageIndex, total = total, onBack = { back() },
+            onAccept = {
+                onTermsAccepted()
+                pageIndex = ridgeNextIndex(pageIndex, pages, termsAccepted = true, bonded = live.bonded)
+            },
+        )
+        else -> RidgeHostedStep(
+            index = pageIndex, total = total, cta = uiString(page.ctaRes), onCta = { advance(page) }, onBack = { back() },
+            onSkip = if (ridgeCanSkip(pageIndex, pages)) { { pageIndex = pages.lastIndex } } else null,
+            label = when (page) {
+                OnboardingPage.Import -> R.string.onb_ridge_label_history
+                OnboardingPage.Profile -> R.string.onb_ridge_label_you
+                OnboardingPage.Notifications -> R.string.onb_ridge_label_notifications
+                else -> null
+            },
+        ) {
+            when (page) {
+                OnboardingPage.WhatItDoes -> WhatItDoesStep()
+                OnboardingPage.Expectations -> ExpectationsStep()
+                OnboardingPage.Bluetooth -> BluetoothStep()
+                OnboardingPage.Wear -> WearStep()
+                OnboardingPage.Connect -> ConnectStep(viewModel)
+                OnboardingPage.Bonded -> BondedStep(viewModel)
+                OnboardingPage.Profile -> ProfileStep()
+                OnboardingPage.Import -> ImportStep(viewModel)
+                OnboardingPage.Notifications -> NotificationsStep()
+                OnboardingPage.Done -> DoneStep()
+                else -> Unit
+            }
+        }
+    }
+}
+
+internal enum class OnboardingPage(val ctaRes: Int, val ridgeOnly: Boolean = false) {
+    // The Ridge first run's own steps (R8a); v10's flow never shows them.
+    RidgeWelcome(R.string.onb_ridge_get_started, ridgeOnly = true),
+    RidgeIntro(R.string.onboarding_cta_continue, ridgeOnly = true),
+    RidgeTerms(R.string.terms_accept, ridgeOnly = true),
+    // R8b: the board's content, strap, coach and first-nights steps.
+    RidgeAims(R.string.onboarding_cta_continue, ridgeOnly = true),
+    RidgeNumbers(R.string.onboarding_cta_continue, ridgeOnly = true),
+    RidgeSynthesis(R.string.onboarding_cta_continue, ridgeOnly = true),
+    RidgeStrap(R.string.onboarding_cta_continue, ridgeOnly = true),
+    RidgeCoach(R.string.onboarding_cta_continue, ridgeOnly = true),
+    RidgeFirstNights(R.string.onb_ridge_go_today, ridgeOnly = true),
     Welcome(R.string.onboarding_cta_begin),
     WhatItDoes(R.string.onboarding_cta_continue),
     Expectations(R.string.onboarding_cta_continue),
@@ -326,12 +465,14 @@ private fun StepShell(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 title?.let {
-                    // Big SF-Rounded hero headline — the onboarding's first-impression voice.
+                    // Big SF-Rounded hero headline — the onboarding's first-impression voice. Under the Ridge
+                    // shell (R8a) the wizard's Playfair title, left-aligned as on the boards.
                     Text(
                         it,
-                        style = NoopType.display(30f),
+                        style = if (ridgeShell) RidgeType.titleLg else NoopType.display(30f),
                         color = Palette.textPrimary,
-                        textAlign = TextAlign.Center,
+                        textAlign = if (ridgeShell) TextAlign.Start else TextAlign.Center,
+                        modifier = if (ridgeShell) Modifier.fillMaxWidth() else Modifier,
                     )
                 }
                 subtitle?.let {
@@ -339,7 +480,8 @@ private fun StepShell(
                         it,
                         style = NoopType.body,
                         color = Palette.textSecondary,
-                        textAlign = TextAlign.Center,
+                        textAlign = if (ridgeShell) TextAlign.Start else TextAlign.Center,
+                        modifier = if (ridgeShell) Modifier.fillMaxWidth() else Modifier,
                     )
                 }
             }
@@ -701,6 +843,11 @@ private fun ProfileStep() {
                         onSelected = { mutate { profile.setAge(ageSteps[it]) } },
                     )
                 }
+                // R8b (J-05, D-06): the optional exact date of birth, Ridge only.
+                if (ridgeShell) {
+                    ThinDivider()
+                    RidgeDateOfBirthRow(profile, onChanged = { rev++ })
+                }
                 ThinDivider()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Overline(uiString(R.string.onboarding_sex), color = Palette.textTertiary)
@@ -827,6 +974,36 @@ private fun ImportStep(viewModel: AppViewModel) {
         ActivityResultContracts.OpenDocument(),
     ) { uri -> if (uri != null) runImport { AppleHealthImporter.importExport(context, uri, viewModel.repo) } }
 
+    // A `.noopbak` restores everything, so it also finishes the wizard: the restored app has nothing left to ask. The
+    // process restarts after the restore (every screen holds the database it opened), landing on Today.
+    val restoringText = uiString(R.string.onboarding_restoring_backup)
+    val noopbakLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            busy = true
+            status = restoringText
+            BackupImportRunner.start(
+                context, uri,
+                beforeRestart = {
+                    NoopPrefs.of(context).edit()
+                        .putBoolean(NoopPrefs.KEY_ONBOARDED, true)
+                        .putString(NoopPrefs.KEY_LAST_SEEN_CHANGELOG, AppChangelog.CURRENT_VERSION)
+                        .remove(KEY_RIDGE_ONBOARDING_PAGE)
+                        .commit()
+                },
+            ) { r ->
+                busy = false
+                when (r) {
+                    is DataBackup.ImportResult.NeedsRestart -> Unit // the runner restarts the app itself
+                    is DataBackup.ImportResult.Failed -> status = r.message
+                    // Too large to restore here: the override lives in Settings → Backup & restore.
+                    is DataBackup.ImportResult.TooLarge -> status = r.message
+                }
+            }
+        }
+    }
+
     val hcPermissionLauncher = rememberLauncherForActivityResult(
         PermissionController.createRequestPermissionResultContract(),
     ) { granted ->
@@ -892,6 +1069,11 @@ private fun ImportStep(viewModel: AppViewModel) {
                         icon = Icons.Filled.FileUpload,
                         enabled = !busy,
                     ) { whoopImportLauncher.launch(arrayOf("*/*")) }
+                    OnboardingActionButton(
+                        label = uiString(R.string.onboarding_import_noopbak),
+                        icon = Icons.Filled.Restore,
+                        enabled = !busy,
+                    ) { noopbakLauncher.launch(arrayOf("*/*")) }
                     OnboardingActionButton(
                         label = uiString(R.string.l10n_onboarding_screen_import_from_health_connect_35d55e21),
                         icon = Icons.Filled.MonitorHeart,

@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noop.ble.ExperimentalBrand
 import com.noop.ble.OuraLiveSource
@@ -422,7 +423,8 @@ fun AddDeviceWizard(
 
     AlertDialog(
         onDismissRequest = { stopAllScans(); onClose() },
-        containerColor = Palette.surfaceOverlay,
+        containerColor = if (ridgeShell) Ridge.bg400 else Palette.surfaceOverlay,
+        shape = if (ridgeShell) RoundedCornerShape(28.dp) else androidx.compose.material3.AlertDialogDefaults.shape,
         title = {
             // The Oura type drives its own titled step machine; otherwise the generic step titles apply.
             val isOura = type == DeviceType.Oura
@@ -444,9 +446,9 @@ fun AddDeviceWizard(
                     Spacer(Modifier.width(6.dp))
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(hTitle, style = NoopType.title2, color = Palette.textPrimary)
+                    Text(hTitle, style = if (ridgeShell) RidgeType.titleSm else NoopType.title2, color = if (ridgeShell) Ridge.ink else Palette.textPrimary)
                     hSub?.let {
-                        Text(it, style = NoopType.caption, color = Palette.textTertiary)
+                        Text(it, style = if (ridgeShell) RidgeType.bodySm else NoopType.caption, color = if (ridgeShell) Ridge.inkMuted else Palette.textTertiary)
                     }
                 }
                 IconButton(onClick = { stopAllScans(); onClose() }, modifier = Modifier.size(28.dp)) {
@@ -590,7 +592,8 @@ fun AddDeviceWizard(
             title = { Text(uiString(R.string.l10n_add_device_wizard_make_this_your_active_device_b425485c), style = NoopType.title2, color = Palette.textPrimary) },
             text = {
                 Text(
-                    uiString(R.string.l10n_add_device_wizard_make_confirmname_your_active_device_now_90ceb73e, confirmName),
+                    uiString(R.string.l10n_add_device_wizard_make_confirmname_your_active_device_now_90ceb73e, confirmName) +
+                        "this any time.",
                     style = NoopType.subhead,
                     color = Palette.textSecondary,
                 )
@@ -661,16 +664,16 @@ fun AddDeviceWizard(
 }
 
 private fun headerTitle(step: WizardStep, type: DeviceType?): String = when (step) {
-    WizardStep.Type -> "Add a device"
-    WizardStep.Prep -> type?.title ?: "Add a device"
-    WizardStep.Pick -> "Pick your device"
+    WizardStep.Type -> if (ridgeShell) "Add device" else "Add a device"
+    WizardStep.Prep -> if (ridgeShell) "Get it ready" else type?.title ?: "Add a device"
+    WizardStep.Pick -> if (ridgeShell) "Choose your device" else "Pick your device"
     WizardStep.Confirm -> "Name & confirm"
 }
 
 private fun headerSubtitle(step: WizardStep): String? = when (step) {
     WizardStep.Type -> "What are you adding?"
-    WizardStep.Prep -> "Get it ready, then scan."
-    WizardStep.Pick -> "Tap the one that's yours."
+    WizardStep.Prep -> if (ridgeShell) null else "Get it ready, then scan."
+    WizardStep.Pick -> if (ridgeShell) "Found nearby, strongest signal first." else "Tap the one that's yours."
     WizardStep.Confirm -> null
 }
 
@@ -760,8 +763,8 @@ private fun TypeRow(icon: ImageVector, title: String, subtitle: String, onClick:
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .frostedCardSurface(cornerRadius = 14.dp)
+            .clip(RoundedCornerShape(if (ridgeShell) 20.dp else 14.dp))
+            .frostedCardSurface(cornerRadius = if (ridgeShell) 20.dp else 14.dp)
             .clickable(onClick = onClick)
             .semantics { contentDescription = uiString(R.string.l10n_add_device_wizard_title_subtitle_8d9004e8, title, subtitle) }
             .padding(16.dp),
@@ -770,8 +773,8 @@ private fun TypeRow(icon: ImageVector, title: String, subtitle: String, onClick:
     ) {
         Icon(icon, contentDescription = null, tint = Palette.accent, modifier = Modifier.size(28.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, style = NoopType.headline, color = Palette.textPrimary)
-            Text(subtitle, style = NoopType.caption, color = Palette.textTertiary)
+            Text(title, style = if (ridgeShell) RidgeType.titleSm.copy(fontSize = 18.sp) else NoopType.headline, color = if (ridgeShell) Ridge.ink else Palette.textPrimary)
+            Text(subtitle, style = if (ridgeShell) RidgeType.bodySm else NoopType.caption, color = if (ridgeShell) Ridge.inkMuted else Palette.textTertiary)
         }
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -828,7 +831,9 @@ private fun OnePhoneWarningCard() {
                 color = Palette.statusWarning,
             )
             Text(
-                uiString(R.string.l10n_add_device_wizard_a_whoop_strap_bonds_to_a_d39bdf4a),
+                uiString(R.string.l10n_add_device_wizard_a_whoop_strap_bonds_to_a_d39bdf4a) +
+                    " to the official WHOOP app, and the other way round. It's reversible: pair it in the " +
+                    "other app whenever you want it back.",
                 style = NoopType.footnote,
                 color = Palette.statusWarning,
             )
@@ -1381,7 +1386,9 @@ private fun OuraConfirmStep(
                 }
             }
             Text(
-                uiString(R.string.l10n_add_device_wizard_beta_is_an_on_device_estimate_128563e0),
+                uiString(R.string.l10n_add_device_wizard_beta_is_an_on_device_estimate_128563e0) +
+                    " are a raw motion count, and HRV needs you to be still. No Oura Readiness or SpO2 " +
+                    "percentage comes off the ring (import an Oura file for those).",
                 style = NoopType.footnote,
                 color = Palette.textTertiary,
             )
@@ -1478,7 +1485,8 @@ private fun OuraFailedStep(reason: String?, onTryAgain: () -> Unit, onUseFileImp
         )
         // Honest recovery reassurance (Swift parity): a failed adopt never bricks the ring.
         Text(
-            uiString(R.string.l10n_add_device_wizard_the_ring_is_not_bricked_to_5efd1b3d),
+            uiString(R.string.l10n_add_device_wizard_the_ring_is_not_bricked_to_5efd1b3d) +
+                " up in the Oura app.",
             style = NoopType.subhead,
             color = Palette.textSecondary,
         )

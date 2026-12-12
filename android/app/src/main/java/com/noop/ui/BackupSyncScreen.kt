@@ -31,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,52 +86,21 @@ fun BackupSyncScreen() {
     var showSnapshotPicker by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<Pair<String, Uri>?>(null) }
 
-    // Runs the actual destructive restore for a chosen backup Uri, off the main thread.
+    // Runs the actual destructive restore for a chosen backup Uri. [BackupImportRunner] does the work off the main thread
+    // on the app's own scope, shows the progress dialog, and restarts the app itself when the database was swapped (#57: a
+    // long-lived repository and strap link would otherwise keep a DAO on the old, closed database).
     fun runRestore(uri: Uri) {
-        busy = true
-        scope.launch {
-            // Clear in a `finally` so it clears on ANY exit — the twin of the Apple `defer` in
-            // `BackupSyncView.runRestore`. All five controls in the screen body are gated on `!busy`
-            // — folder picker, auto toggle, keep-count, Back up now, Restore — so a flag left set is a
-            // dead end rather than one stuck button. (The restore sheet and confirm dialog are not
-            // gated, but they are transient overlays, not the way back to a working screen.)
-            //
-            // The NeedsRestart branch never reaches the `finally`: it exits the process first. That is
-            // the wanted behaviour — the screen stays disabled through the restart rather than briefly
-            // accepting taps against a database that has already been swapped underneath it.
-            try {
-                val r = withContext(Dispatchers.IO) { DataBackup.importFrom(context, uri) }
-                when (r) {
-                    is DataBackup.ImportResult.NeedsRestart -> {
-                        // #57: the restore CLOSED and swapped the database file. The long-lived WhoopRepository +
-                        // BLE client still hold a DAO on the OLD (now-closed) connection, so any strap sync would
-                        // fail with "connection pool has been closed" — and, worse, empty/metadata history ENDs
-                        // would still ack and trim the strap PAST records we can't store, discarding real history.
-                        // Relaunching the process re-opens Room against the restored file. Do it automatically
-                        // rather than trust the user to read a toast (which is exactly how #57 happened).
-                        Toast.makeText(context, "Backup restored — restarting NOOP…", Toast.LENGTH_LONG).show()
-                        // NonCancellable: this coroutine runs in the screen's scope, which is cancelled the
-                        // instant the user navigates away. The restart is a data-safety guarantee (the DB is
-                        // already swapped), so it must complete even if the composition leaves — otherwise the
-                        // user could keep syncing into the closed DB, the very bug we're fixing.
-                        withContext(NonCancellable) {
-                            delay(800)   // let the toast render before the process dies
-                            val ctx = context.applicationContext
-                            ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
-                                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                                ?.let { ctx.startActivity(it) }
-                            Runtime.getRuntime().exit(0)
-                        }
-                    }
-                    is DataBackup.ImportResult.Failed -> backupFailure = r.message
-                    // #1807: recoverable, but not from here — this screen restores a folder snapshot
-                    // directly and has no confirm step to hang the override on. Settings → Backup & restore
-                    // → Import does, and shows the same sentence with a way through. Which is the reason
-                    // it has to be READABLE here: the dialog is where the reader learns where to go.
-                    is DataBackup.ImportResult.TooLarge -> backupFailure = r.message
-                }
-            } finally {
-                busy = false
+        busy = true // stays set through the restart rather than accepting taps against a database swapped underneath it
+        BackupImportRunner.start(context, uri) { r ->
+            busy = false
+            when (r) {
+                is DataBackup.ImportResult.NeedsRestart -> Unit // the runner restarts the app itself
+                is DataBackup.ImportResult.Failed -> backupFailure = r.message
+                // #1807: recoverable, but not from here — this screen restores a folder snapshot
+                // directly and has no confirm step to hang the override on. Settings → Backup & restore
+                // → Import does, and shows the same sentence with a way through. Which is the reason
+                // it has to be READABLE here: the dialog is where the reader learns where to go.
+                is DataBackup.ImportResult.TooLarge -> backupFailure = r.message
             }
         }
     }
@@ -162,11 +132,11 @@ fun BackupSyncScreen() {
     }
 
     LazyScreenScaffold(
-        title = uiString(R.string.l10n_backup_sync_screen_backup_sync_81758ffa),
+        title = if (ridgeShell) stringResource(R.string.nav_backup_sync) else uiString(R.string.l10n_backup_sync_screen_backup_sync_81758ffa),
         subtitle = "Save a full backup to a folder you choose - point it at Google Drive / Dropbox for off-device sync.",
     ) {
         // 1 · Destination folder
-        item {
+        val folderBlock: LazyListScope.() -> Unit = { item {
             NoopCard(padding = 20.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(uiString(R.string.l10n_backup_sync_screen_backup_folder_2a33df93), style = NoopType.headline, color = Palette.textPrimary)
@@ -175,8 +145,9 @@ fun BackupSyncScreen() {
                             ?: "No folder chosen yet. Pick one your cloud app already syncs, or any local folder.",
                         style = NoopType.footnote, color = Palette.textTertiary,
                     )
-                    Text(
-                        uiString(R.string.l10n_backup_sync_screen_tip_a_desktop_drive_dropbox_app_2eaff1e3),
+                    if (!ridgeShell) Text(
+                        uiString(R.string.l10n_backup_sync_screen_tip_a_desktop_drive_dropbox_app_2eaff1e3) +
+                            " folder a sync app (e.g. FolderSync / Autosync) keeps in your cloud.",
                         style = NoopType.caption, color = Palette.accent,
                     )
                     // #644: these .noopbak snapshots are a plain, unencrypted ZIP — pointing this folder
@@ -203,12 +174,19 @@ fun BackupSyncScreen() {
                     )
                 }
             }
-        }
+        } }
 
         // 2 · Auto-backup + back up now
-        item {
+        val autoBlock: LazyListScope.() -> Unit = { item {
             NoopCard(padding = 20.dp, tint = if (auto && treeUri != null) Palette.accent else null) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (ridgeShell) {
+                        Text(stringResource(R.string.backup_ridge_last), style = RidgeType.eyebrow, color = Ridge.inkSubtle)
+                        Text(
+                            if (lastMs > 0L) DateUtils.getRelativeTimeSpanString(lastMs).toString() else stringResource(R.string.backup_ridge_none),
+                            style = RidgeType.titleSm, color = Ridge.ink,
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(
                             modifier = Modifier.weight(1f),
@@ -216,7 +194,8 @@ fun BackupSyncScreen() {
                         ) {
                             Text(uiString(R.string.l10n_backup_sync_screen_daily_auto_backup_e5627357), style = NoopType.body, color = Palette.textPrimary)
                             Text(
-                                uiString(R.string.l10n_backup_sync_screen_writes_a_fresh_dated_backup_to_bd964fc5, keep),
+                                if (ridgeShell) stringResource(R.string.backup_ridge_auto_sub) else uiString(R.string.l10n_backup_sync_screen_writes_a_fresh_dated_backup_to_bd964fc5) +
+                                    " the latest $keep. Off by default - flip it on if you want it.",
                                 style = NoopType.footnote, color = Palette.textTertiary,
                             )
                         }
@@ -247,7 +226,8 @@ fun BackupSyncScreen() {
                         ) {
                             Text(uiString(R.string.l10n_backup_sync_screen_keep_last_snapshots_cd5c9ea9), style = NoopType.body, color = Palette.textPrimary)
                             Text(
-                                uiString(R.string.l10n_backup_sync_screen_older_backups_beyond_this_many_are_00b7daa6),
+                                if (ridgeShell) stringResource(R.string.backup_ridge_keep_sub) else uiString(R.string.l10n_backup_sync_screen_older_backups_beyond_this_many_are_00b7daa6) +
+                                    " daily backups). For recovery: if data ever corrupts, grab the newest snapshot.",
                                 style = NoopType.footnote, color = Palette.textTertiary,
                             )
                         }
@@ -306,7 +286,7 @@ fun BackupSyncScreen() {
                             },
                         )
                     }
-                    Text(
+                    if (!ridgeShell) Text(
                         if (lastMs > 0L) {
                             "Last backup: ${DateUtils.getRelativeTimeSpanString(lastMs)}"
                         } else {
@@ -368,15 +348,16 @@ fun BackupSyncScreen() {
                     )
                 }
             }
-        }
+        } }
 
         // 3 · Restore (must-fix #1: from the chosen folder, newest-first)
-        item {
+        val restoreBlock: LazyListScope.() -> Unit = { item {
             NoopCard(padding = 20.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(uiString(R.string.l10n_backup_sync_screen_restore_3cbe6d6b), style = NoopType.headline, color = Palette.textPrimary)
                     Text(
-                        uiString(R.string.l10n_backup_sync_screen_replace_this_device_s_data_with_b8679c51),
+                        uiString(R.string.l10n_backup_sync_screen_replace_this_device_s_data_with_b8679c51) +
+                            " so back up first if unsure.",
                         style = NoopType.footnote, color = Palette.textTertiary,
                     )
                     NoopButton(
@@ -408,7 +389,10 @@ fun BackupSyncScreen() {
                     )
                 }
             }
-        }
+        } }
+
+        // B2 Hub4 (Backup.dc.html): under Ridge the last backup and the daily switch lead, then the folder, then Restore.
+        if (ridgeShell) { autoBlock(); folderBlock(); restoreBlock() } else { folderBlock(); autoBlock(); restoreBlock() }
     }
 
     // Must-fix #1: the snapshot picker - the folder's backups, newest-first.

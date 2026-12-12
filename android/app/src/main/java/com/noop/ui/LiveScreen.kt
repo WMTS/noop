@@ -565,7 +565,8 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}) {
             // nothing while it's still paired in the official WHOOP app. Shown the moment 5/MG is picked.
             if (selectedModel == WhoopModel.WHOOP5_MG) {
                 Text(
-                    uiString(R.string.l10n_live_screen_whoop_5_0_mg_pairs_with_b93143f2),
+                    uiString(R.string.l10n_live_screen_whoop_5_0_mg_pairs_with_b93143f2) +
+                        " the official WHOOP app and fully close that app, then Connect again.",
                     style = NoopType.footnote,
                     color = Palette.textSecondary,
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
@@ -1149,7 +1150,17 @@ private fun HeartReadout(
             // The live HR GAUGE as a liquid VESSEL — fills to bpm/hrMax in the zone tint, sloshing live once
             // a real HR is streaming (animated only when bpm != null, so an idle console poses static and
             // doesn't churn an empty canvas). Mirrors the liquid Today HeroScoreVessel idiom.
-            LiquidVessel(
+            if (ridgeShell) {
+                // SQ9 S4b: Today's glass orb (layout only: the same bpm, hrMax fraction and zone as the vessel it replaces).
+                LiquidOrb(
+                    fraction = fraction,
+                    display = bpm?.toString() ?: "—",
+                    liquid = RidgeLiquid.EFFORT,
+                    diameter = 180.dp,
+                    animated = bpm != null,
+                    glass = true,
+                )
+            } else LiquidVessel(
                 value = fraction,
                 tint = tint,
                 animated = bpm != null,
@@ -1158,7 +1169,7 @@ private fun HeartReadout(
             // The bpm number rolled up over the vessel — white, tabular, a soft shadow for legibility, and
             // hit-transparent (clearAndSetSemantics + no clickable) so the tap falls THROUGH to the vessel,
             // which owns its own tap→splash+haptic. Mirrors HeroScoreVessel's count-up-over-vessel number.
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!ridgeShell) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (bpm != null) {
                     CountUpText(
                         value = bpm.toDouble(),
@@ -1180,6 +1191,13 @@ private fun HeartReadout(
                     Text(uiString(R.string.l10n_live_screen_zone_zone_b8e9c0f9, zone), style = NoopType.overline, color = tint)
                 }
             }
+        }
+        if (ridgeShell) {
+            // The unit and zone sit under the orb on the board.
+            Text(
+                "bpm" + if (zone >= 1) " · " + uiString(R.string.l10n_live_screen_zone_zone_b8e9c0f9, zone) else "",
+                style = RidgeType.bodySm, color = if (zone >= 1) tint else Ridge.inkMuted,
+            )
         }
         Text(
             // A ring reads its OWN phase (#2305, #2304): `live.connected` is whichever source last wrote

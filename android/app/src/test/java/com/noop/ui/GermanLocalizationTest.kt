@@ -50,8 +50,12 @@ class GermanLocalizationTest {
             while (event != XmlPullParser.END_DOCUMENT) {
                 if (event == XmlPullParser.START_TAG && parser.name == "string") {
                     val name = parser.getAttributeValue(null, "name")
+                    // translatable="false" marks copy shipped English-only by design (the app_name brand,
+                    // and the Ridge Hub1a Workouts strings in values/strings.xml): absence from German is
+                    // intended, not a missing key.
+                    val translatable = parser.getAttributeValue(null, "translatable")
                     val value = parser.nextText()
-                    if (name != null) out[name] = value
+                    if (name != null && translatable != "false") out[name] = value
                 }
                 event = parser.next()
             }
@@ -71,8 +75,9 @@ class GermanLocalizationTest {
         val de = parseStrings(deFile!!)
 
         // The keys the app externalized (nav + more-group + quick actions) MUST all be translated.
-        // widget_* is UI copy too; app_name is the brand and is intentionally English-only.
-        val mustTranslate = en.keys.filter { it != "app_name" }
+        // widget_* is UI copy too. English-only strings — the app_name brand and any translatable="false"
+        // Ridge copy — are already excluded by parseStrings, so `en` holds only keys German must carry.
+        val mustTranslate = en.keys
         val missing = mustTranslate.filter { it !in de }
         assertTrue("German is missing translations for: $missing", missing.isEmpty())
 

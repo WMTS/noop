@@ -2,6 +2,8 @@ package com.noop.ui
 
 import com.noop.analytics.Baselines
 import com.noop.data.DailyMetric
+import com.noop.metrics.MetricsV2
+import com.noop.metrics.V2Change
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -29,7 +31,13 @@ import java.time.ZonedDateTime
 internal fun logicalDay(
     now: ZonedDateTime,
     rolloverHour: Int = LOGICAL_DAY_ROLLOVER_HOUR,
-): LocalDate = now.minusHours(rolloverHour.toLong()).toLocalDate()
+): LocalDate = if (MetricsV2.on(V2Change.LOGICAL_DAY)) {
+    // R9a V2-8 (J-02): the wall-clock hour, as [com.noop.metrics.dayKeyFor]. Subtracting elapsed hours put
+    // 04:00–05:00 on a spring-forward morning in the previous day, and 03:00–04:00 after a fall-back in the new one.
+    now.toLocalDateTime().minusHours(rolloverHour.toLong()).toLocalDate()
+} else {
+    now.minusHours(rolloverHour.toLong()).toLocalDate()
+}
 
 /** Convenience overload for the live call sites: the logical day for the current instant in [zone]. */
 internal fun logicalDayNow(
