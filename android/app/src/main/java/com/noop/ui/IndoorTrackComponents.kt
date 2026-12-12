@@ -56,6 +56,17 @@ import java.util.Locale
 @Composable
 internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, track: IndoorTrack?, onPickTrack: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Fork (Rick): miles or kilometres for this and later workouts (the same setting as Settings > Units).
+        val unitCtx = LocalContext.current
+        var distUnit by remember { mutableStateOf(UnitPrefs.distanceSystem(unitCtx)) }
+        SegmentedPillControl(
+            items = listOf(UnitSystem.IMPERIAL, UnitSystem.METRIC),
+            selection = distUnit,
+            label = { if (it == UnitSystem.IMPERIAL) "Miles" else "Kilometers" },
+            onSelect = { distUnit = it; NoopPrefs.setDistanceUnitSystem(unitCtx, it) },
+            modifier = Modifier.fillMaxWidth(),
+            adaptsToAvailableWidth = true,
+        )
         SegmentedPillControl(
             items = listOf(false, true),
             selection = indoor,
@@ -88,18 +99,18 @@ internal fun IndoorModeRow(indoor: Boolean, onIndoorChange: (Boolean) -> Unit, t
                 style = NoopType.footnote, color = Palette.textTertiary,
             )
         } else {
-            DistanceCueRow()
+            DistanceCueRow(distUnit)
         }
     }
 }
 
 /** Fork (Rick): outdoor runs call out distance, split and average heart rate every 0.25, 0.5 or 1 mile (or km). */
 @Composable
-private fun DistanceCueRow() {
+private fun DistanceCueRow(distUnit: UnitSystem) {
     val context = LocalContext.current
     var on by remember { mutableStateOf(com.noop.intervals.DistanceCuePrefs.enabled(context)) }
     var step by remember { mutableStateOf(com.noop.intervals.DistanceCuePrefs.step(context)) }
-    val unit = if (UnitPrefs.distanceSystem(context) == UnitSystem.IMPERIAL) "mi" else "km"
+    val unit = if (distUnit == UnitSystem.IMPERIAL) "mi" else "km"
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Text("Distance call-outs", style = NoopType.body, color = Palette.textPrimary, modifier = Modifier.weight(1f))
         Switch(checked = on, onCheckedChange = { on = it; com.noop.intervals.DistanceCuePrefs.setEnabled(context, it) })
