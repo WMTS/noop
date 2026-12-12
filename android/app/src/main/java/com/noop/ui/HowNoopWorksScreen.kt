@@ -106,6 +106,7 @@ private enum class PrimerSection(
     ),
     // Fork (Rick): how NOOP Runner measures runs and workouts.
     RUNNING(
+        eyebrowRes = R.string.primer_eyebrow_scores, // Fork: Ridge sections carry an eyebrow
         title = "How runs and workouts are measured",
         body = "Distance is your GPS route, with standing-still wobble smoothed out (each fix is averaged " +
             "with the two before it and distance only builds after you move 4 m). On an indoor track, GPS is " +
