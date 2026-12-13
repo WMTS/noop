@@ -401,7 +401,12 @@ internal fun synthesisSliderPosition(score: Double): Float {
  * words beneath with the current one lit. Display-only — the Charge is computed elsewhere.
  */
 @Composable
-internal fun SynthesisBandSlider(score: Double, activeBand: Int) {
+internal fun SynthesisBandSlider(
+    score: Double,
+    activeBand: Int,
+    /** Fork (Rick): the lit word's size; larger in the score card. */
+    activeWordSize: androidx.compose.ui.unit.TextUnit = RidgeType.bodySm.fontSize,
+) {
     val pos = synthesisSliderPosition(score)
     val thumb = SYNTHESIS_STATE_COLOURS[activeBand]
     val words = listOf(
@@ -442,11 +447,11 @@ internal fun SynthesisBandSlider(score: Double, activeBand: Int) {
             drawCircle(color = Ridge.bg100, radius = knobR, center = Offset(x, cy))
             drawCircle(color = thumb, radius = knobR - 3.dp.toPx(), center = Offset(x, cy))
         }
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             words.forEachIndexed { i, word ->
                 Text(
                     word,
-                    style = if (i == activeBand) RidgeType.bodySm.copy(fontWeight = FontWeight.Bold) else RidgeType.bodySm,
+                    style = if (i == activeBand) RidgeType.bodySm.copy(fontWeight = FontWeight.Bold, fontSize = activeWordSize, lineHeight = activeWordSize * 1.2f) else RidgeType.bodySm,
                     color = if (i == activeBand) thumb else Ridge.inkSubtle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -521,9 +526,20 @@ internal fun synthesisCardUi(
 /** Fork (Rick): the Readiness read inside the score card: the guidance line and the five-stage scale. */
 @Composable
 internal fun ReadinessInHero(card: ReadinessCardUi) {
-    Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3), modifier = Modifier.fillMaxWidth().padding(top = Ridge.space3)) {
-        if (card.band != null && card.sliderScore != null) SynthesisBandSlider(card.sliderScore, card.band)
+    // Inset from the card's edge like the rings, so the scale and its words sit inside the glass.
+    Column(
+        verticalArrangement = Arrangement.spacedBy(Ridge.space3),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth().padding(start = Ridge.space6, end = Ridge.space6, top = Ridge.space3, bottom = Ridge.space5),
+    ) {
+        if (card.band != null && card.sliderScore != null) SynthesisBandSlider(card.sliderScore, card.band, activeWordSize = 20.sp)
         else Text(card.word, style = RidgeType.titleSm, color = Ridge.ink)
-        Text(card.detail, style = RidgeType.body.copy(fontSize = 14.sp, lineHeight = 21.sp), color = Ridge.inkMuted)
+        Text(
+            card.detail,
+            style = RidgeType.body.copy(fontSize = 14.sp, lineHeight = 21.sp),
+            color = Ridge.inkMuted,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

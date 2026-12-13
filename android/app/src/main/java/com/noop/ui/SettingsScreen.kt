@@ -921,6 +921,8 @@ fun SettingsScreen(
         // Fork (Rick): Strava upload and a chest strap for workouts, set up per phone.
         StravaSettingsCard()
         ChestStrapSettingsCard(vm)
+        // Fork (Rick): the switch that brings Sage (the AI coach) back to Hub.
+        SageCoachSettingsCard()
 
         // --- Daily cycle ---
         SettingsCard(
