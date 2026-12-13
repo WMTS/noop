@@ -78,6 +78,8 @@ internal fun ScoreHeroRow(
     restScore: Double?,
     recoveryCalibration: Int?,
     lastScoredCharge: LastCharge? = null,
+    /** Fork (Rick): drawn under the rings inside the score card (the Readiness scale and read). */
+    underRings: @Composable () -> Unit = {},
     effortScale: EffortScale,
     liveTodayStrain: Double? = null,
     // One card-level provenance label derived from the three REAL per-metric merge winners upstream.
@@ -296,8 +298,8 @@ internal fun ScoreHeroRow(
                 }
             }
         }
-        // Fork (Rick): DEPLETED / LOW / STEADY / STRONG / PUSH, today's word coloured and larger.
-        RunnerChargeScale(recovery ?: lastScoredCharge?.value)
+        // Fork (Rick): the Readiness scale and its one-line read, inside the score card.
+        underRings()
     }
 }
 

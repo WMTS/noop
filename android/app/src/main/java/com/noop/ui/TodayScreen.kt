@@ -1584,6 +1584,21 @@ fun TodayScreen(
                             ) {
                               Box(modifier = Modifier.fillMaxWidth().staggeredAppear(stagger)) {
                                 ScoreHeroRow(
+                                    // Fork (Rick): Readiness lives in this card; the separate card below is gone.
+                                    underRings = {
+                                        val heroReadinessModel = if (!MetricsV2.on(V2Change.READINESS_SCORE)) null else readinessCardModel(
+                                            charge = ui.charge.value, chargeCarriedFrom = ui.charge.carriedFrom?.toString(), rest = ui.restScore,
+                                            effort = ui.effortForDay, calibratingNights = recoveryCalibration, isToday = selectedDayOffset == 0,
+                                        )
+                                        val heroShown = rememberReadinessShown(heroReadinessModel, ui.selectedDayKey)
+                                        ReadinessInHero(
+                                            synthesisCardUi(
+                                                day = displayMetric, recoveryCalibration = recoveryCalibration,
+                                                carriedDay = lastScoredRecoveryDay, days = days,
+                                                readiness = heroReadinessModel?.let { readinessCardUi(it, heroShown) },
+                                            ),
+                                        )
+                                    },
                                     day = displayMetric,
                                     restScore = restScoreForDay,
                                     recoveryCalibration = recoveryCalibration,
@@ -1682,6 +1697,7 @@ fun TodayScreen(
                                 onOpenCoach = if (BottomBarStyleStore.coachEnabled) { { onOpenCoach(null) } } else null,
                                 todayNapAsleepMin = todayNapAsleepMin,
                                 followsAlerts = alertsSitAboveSynthesis(sectionOrder, selectedDayOffset == 0 && !todayAlerts.isEmpty),
+                                cardInHero = true, // Fork (Rick)
                             )
                         }
                         // METRICS: header + Edit affordance (#251) + the tile grid. Previously two

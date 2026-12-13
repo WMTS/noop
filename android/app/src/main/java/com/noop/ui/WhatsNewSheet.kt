@@ -256,7 +256,7 @@ private fun Hairline() {
 /** B2 Hub5b: the expectations card and one card per release, hosted under the About NOOP tabs. */
 @Composable
 internal fun WhatsNewBody() {
-    RidgeReleaseNotesBody()
+    RunnerReleaseNotesBody() // Fork (Rick): NOOP Runner notes, not Ridge's
 }
 
 /** The Ridge What's new page: the "Hub" eyebrow, the version, then the expectations and one glass card per release. */
@@ -279,11 +279,11 @@ private fun RidgeWhatsNewPage(onClose: () -> Unit) {
                             com.noop.ui.ridge.RidgeBackButton(uiString(R.string.l10n_whats_new_sheet_close_bbfa773e), onClose)
                             com.noop.ui.ridge.RidgeEyebrow(stringResource(R.string.nav_hub))
                         }
-                        Text(uiString(R.string.l10n_whats_new_sheet_noop_appchangelog_current_version_05dae27c, RidgeReleaseNotes.DISPLAY_VERSION), style = RidgeType.titleLg, color = Ridge.ink)
+                        Text(uiString(R.string.l10n_whats_new_sheet_noop_appchangelog_current_version_05dae27c, com.noop.BuildConfig.VERSION_NAME), style = RidgeType.titleLg, color = Ridge.ink)
                         Text(uiString(R.string.l10n_whats_new_sheet_release_notes_cd5af734), style = RidgeType.bodySm, color = Ridge.inkMuted)
                     }
                 }
-                item { RidgeReleaseNotesBody() }
+                item { RunnerReleaseNotesBody() } // Fork (Rick)
             }
         }
     }

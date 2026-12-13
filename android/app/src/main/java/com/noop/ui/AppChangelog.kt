@@ -48,7 +48,7 @@ object AppChangelog {
         // Fork (Rick): listed after the Ridge entry so first() stays Ridge's. What NOOP Runner adds, and how its numbers are worked out. Not a version bump, so the
         // sheet does not pop up by itself; it sits under the Ridge entry in Settings > What's new.
         Release(
-            version = "Runner build 39",
+            version = "Runner build 40",
             title = "NOOP Runner: running features and how they are calculated",
             date = "December 2026",
             items = listOf(
@@ -61,7 +61,7 @@ object AppChangelog {
                 "Send to Strava and Export TCX. Every saved workout has both buttons, so older runs can go too, and the TCX file also works with Strava's website upload, Garmin Connect and others.",
                 "Chest strap for workouts. Pair any Bluetooth chest strap (Polar H10, H9, H7, Verity Sense, Garmin HRM, Wahoo TICKR and others) in Devices, pick it in Settings > Chest strap for workouts, and it connects only during workouts while your WHOOP stays connected for sleep and recovery. While the strap is sending, the workout's heart rate, HR alert and interval splits use it; if it drops out for 5 seconds the WHOOP takes over. Test connection checks it before a run.",
                 "Start workout on Today. A Start workout card sits right under the score rings (hidden while a workout is running), and the Sleep ring shows the same score as the Sleep tab.",
-                "Charge scale and this week. A row of five words under the rings, DEPLETED, LOW, STEADY, STRONG and PUSH, with today's Charge in colour, and Today lists your workouts from Sunday to Saturday.",
+                "Readiness in the score card and this week. The Readiness scale (Depleted to Push) and its one-line read sit under the rings in the score card, so the level shows once, and Today lists your workouts from Sunday to Saturday.",
                 "Night ends when you get up. If your strap counts steps, the night stops at the first walk after which your heart rate never settles back to sleeping levels, so sitting up with coffee is not counted as sleep.",
                 "Easier buttons mid-run. Pause and End are bigger, with bold white text and an icon each. Delete is a small link at the bottom of the screen and always asks 'Are you sure you want to delete your progress?', with Keep going as the big button.",
                 "Heart-rate alert. Set a ceiling (stay below a bpm or the top of a zone), a floor (stay above a bpm or the bottom of a zone), or both for a range; Stay in zone sets both from one zone. Over the ceiling for 15 seconds you hear Slow down with two short buzzes; under the floor for 30 seconds you hear Pick it up with one long buzz, and it repeats at most once a minute. The floor stays quiet for the warm-up (5 minutes, adjustable), during interval rest and walk steps and while paused. Each workout shows its time in range, above and below. A target average is read out every 10 minutes. Start a workout > HR alert.",
@@ -73,7 +73,7 @@ object AppChangelog {
                 "Shoe tracker. Several pairs, a default pair, a mileage limit, starting miles and retirement. Runs add their distance to the pair you pick. Settings > Shoes.",
                 "Health Connect. Workouts share their interval segments or track laps, and active calories, as well as distance and heart rate. GPS routes are not shared.",
                 "Each workout says how it was worked out. Workouts recorded in NOOP Runner list where their distance, calories and zones came from, in a How these numbers were worked out section.",
-                "Version and updates. The version in About ends in the NOOP Runner build number (for example 12.2.4-runner.39), and Check for updates compares it with the newest NOOP Runner build on GitHub rather than with the original NOOP.",
+                "Version and updates. The version in About ends in the NOOP Runner build number (for example 12.2.4-runner.40), and Check for updates compares it with the newest NOOP Runner build on GitHub rather than with the original NOOP.",
             ),
         ),
     )

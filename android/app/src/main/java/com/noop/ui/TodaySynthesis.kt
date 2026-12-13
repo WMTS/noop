@@ -114,6 +114,8 @@ internal fun SynthesisHeroCard(
     readiness: ReadinessCardUi? = null,
     /** RS-3i: the alert cards are right above, so the card follows them at the list's own gap. */
     followsAlerts: Boolean = false,
+    /** Fork (Rick): the Readiness card is drawn in the score card (see [ReadinessInHero]), so skip it here. */
+    cardInHero: Boolean = false,
 ) {
     // The row the synthesis reads from: today's own when it carries recovery, else the carried-over last
     // scored day (#543) so the card mirrors the carried Charge ring instead of blanking to "No Data". When
@@ -125,51 +127,14 @@ internal fun SynthesisHeroCard(
         // SQ8a (owner, 15 Nov 2026): the greeting moved into the header and the readiness pill (Push / Maintain / Rest)
         // and the Calibrating chip beside it are gone (Synthesis itself says Calibrating). Their space stays, so the
         // orb card and Synthesis keep their 114 dp gap.
-        if (!followsAlerts) Spacer(Modifier.height(TodayRhythm.orbsToSynthesis - TodayRhythm.sectionGap - Metrics.gap))
+        if (!followsAlerts && !cardInHero) Spacer(Modifier.height(TodayRhythm.orbsToSynthesis - TodayRhythm.sectionGap - Metrics.gap))
         // S4: the Synthesis card collapses to a one-liner that expands on tap. The headline (the status) is
         // the SAME in both states, only the detail body and chrome fold, never the read (#506).
-        val status = if (recoveryCalibration != null) uiString(R.string.score_state_title_calibrating)
-        else synthesisWord(recovery)
-        val detail = if (recoveryCalibration != null) {
-            // #612: if the baseline aged out silently — connected, but no new night for > staleDays — say WHY
-            // it's calibrating instead of only "learning your baseline". `stale` is always > staleDays (14).
-            val stale = Baselines.nightsSinceNewestValidNight(days.map { it.day }, days.map { it.avgHrv }, logicalDayKeyNow())
-            if (stale != null && stale > Baselines.staleDays) {
-                uiString(R.string.l10n_today_screen_no_new_nights_from_your_strap_for_stale_days_8863bcfe, stale)
-            } else {
-                // Comma (not the old em-dash) to match the Swift canonical synthesis copy VERBATIM
-                // (TodayView "Learning your baseline, N of M nights.") and the no-em-dash standing rule.
-                // #612 above covers a TOTAL drought. The common shape is the other one: nights arriving,
-                // most of them empty. Five days in with three HRV-less nights sits at "2 of 4" with no
-                // reason given, which reads as a stuck counter rather than as missing data. Name the
-                // missing nights so a wearer has something to act on instead of something to wait for.
-                // Swift twin: TodayView.calibrationDetail.
-                val cov = Baselines.recentHrvCoverage(
-                    days.map { it.day }, days.map { it.avgHrv }, logicalDayKeyNow(),
-                )
-                val base = uiString(
-                    R.string.today_synthesis_learning_baseline, recoveryCalibration, Baselines.minNightsSeed,
-                )
-                if (cov.missing > 0 && cov.observed > 0) {
-                    base + " " + uiString(R.string.today_synthesis_nights_without_hrv, cov.missing, cov.observed)
-                } else {
-                    base
-                }
-            }
-        } else if (carriedDay != null) {
-            // Carried prior-day read, summarise that day + stamp it so it isn't passed off as today's.
-            uiString(
-                R.string.today_synthesis_carried_detail,
-                synthesisDetail(carriedDay), carriedCaption(carriedDay.day).localized(),
-            )
-        } else {
-            synthesisDetail(day)
-        }
-        // The slider places a SCORED day on its band; while calibrating there is no score to place.
-        val scored = recovery.takeIf { recoveryCalibration == null }
-        SynthesisGlassCard(
+        val card = synthesisCardUi(day, recoveryCalibration, carriedDay, days, readiness)
+        // Fork (Rick): with [cardInHero] the Readiness read and its scale sit inside the score card instead.
+        if (!cardInHero) SynthesisGlassCard(
             eyebrow = uiString(if (readiness != null) R.string.readiness_title else R.string.l10n_today_screen_synthesis_876bc749),
-            card = readiness ?: ReadinessCardUi(status, detail, band = scored?.let(::synthesisBand), sliderScore = scored),
+            card = card,
             expanded = synthesisExpanded,
             onToggle = onToggleSynthesis,
         )
@@ -436,7 +401,7 @@ internal fun synthesisSliderPosition(score: Double): Float {
  * words beneath with the current one lit. Display-only — the Charge is computed elsewhere.
  */
 @Composable
-private fun SynthesisBandSlider(score: Double, activeBand: Int) {
+internal fun SynthesisBandSlider(score: Double, activeBand: Int) {
     val pos = synthesisSliderPosition(score)
     val thumb = SYNTHESIS_STATE_COLOURS[activeBand]
     val words = listOf(
@@ -497,3 +462,68 @@ private fun SynthesisBandSlider(score: Double, activeBand: Int) {
     }
 }
 
+/**
+ * Fork (Rick): what the Synthesis / Readiness card reads, worked out once so the score card and the Synthesis
+ * card can never disagree (the same word, detail, band and knob).
+ */
+@Composable
+internal fun synthesisCardUi(
+    day: DailyMetric?,
+    recoveryCalibration: Int?,
+    carriedDay: DailyMetric?,
+    days: List<DailyMetric>,
+    readiness: ReadinessCardUi?,
+): ReadinessCardUi {
+    val readDay = carriedDay ?: day
+    val recovery = readDay?.recovery
+    val status = if (recoveryCalibration != null) uiString(R.string.score_state_title_calibrating)
+    else synthesisWord(recovery)
+    val detail = if (recoveryCalibration != null) {
+        // #612: if the baseline aged out silently — connected, but no new night for > staleDays — say WHY
+        // it's calibrating instead of only "learning your baseline". `stale` is always > staleDays (14).
+        val stale = Baselines.nightsSinceNewestValidNight(days.map { it.day }, days.map { it.avgHrv }, logicalDayKeyNow())
+        if (stale != null && stale > Baselines.staleDays) {
+            uiString(R.string.l10n_today_screen_no_new_nights_from_your_strap_for_stale_days_8863bcfe, stale)
+        } else {
+            // Comma (not the old em-dash) to match the Swift canonical synthesis copy VERBATIM
+            // (TodayView "Learning your baseline, N of M nights.") and the no-em-dash standing rule.
+            // #612 above covers a TOTAL drought. The common shape is the other one: nights arriving,
+            // most of them empty. Five days in with three HRV-less nights sits at "2 of 4" with no
+            // reason given, which reads as a stuck counter rather than as missing data. Name the
+            // missing nights so a wearer has something to act on instead of something to wait for.
+            // Swift twin: TodayView.calibrationDetail.
+            val cov = Baselines.recentHrvCoverage(
+                days.map { it.day }, days.map { it.avgHrv }, logicalDayKeyNow(),
+            )
+            val base = uiString(
+                R.string.today_synthesis_learning_baseline, recoveryCalibration, Baselines.minNightsSeed,
+            )
+            if (cov.missing > 0 && cov.observed > 0) {
+                base + " " + uiString(R.string.today_synthesis_nights_without_hrv, cov.missing, cov.observed)
+            } else {
+                base
+            }
+        }
+    } else if (carriedDay != null) {
+        // Carried prior-day read, summarise that day + stamp it so it isn't passed off as today's.
+        uiString(
+            R.string.today_synthesis_carried_detail,
+            synthesisDetail(carriedDay), carriedCaption(carriedDay.day).localized(),
+        )
+    } else {
+        synthesisDetail(day)
+    }
+    // The slider places a SCORED day on its band; while calibrating there is no score to place.
+    val scored = recovery.takeIf { recoveryCalibration == null }
+    return readiness ?: ReadinessCardUi(status, detail, band = scored?.let(::synthesisBand), sliderScore = scored)
+}
+
+/** Fork (Rick): the Readiness read inside the score card: the guidance line and the five-stage scale. */
+@Composable
+internal fun ReadinessInHero(card: ReadinessCardUi) {
+    Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3), modifier = Modifier.fillMaxWidth().padding(top = Ridge.space3)) {
+        if (card.band != null && card.sliderScore != null) SynthesisBandSlider(card.sliderScore, card.band)
+        else Text(card.word, style = RidgeType.titleSm, color = Ridge.ink)
+        Text(card.detail, style = RidgeType.body.copy(fontSize = 14.sp, lineHeight = 21.sp), color = Ridge.inkMuted)
+    }
+}

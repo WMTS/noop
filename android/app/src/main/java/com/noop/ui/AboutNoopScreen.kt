@@ -50,7 +50,7 @@ fun AboutNoopScreen(onOpenTestCentre: () -> Unit, onOpenScoringGuide: () -> Unit
     )
     val under: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(Ridge.space2)) {
-            Text(stringResource(R.string.set_ridge_s_about, RidgeReleaseNotes.DISPLAY_VERSION), style = RidgeType.bodySm, color = Ridge.inkMuted)
+            Text(stringResource(R.string.set_ridge_s_about, com.noop.BuildConfig.VERSION_NAME) /* Fork (Rick) */, style = RidgeType.bodySm, color = Ridge.inkMuted)
             Text(stringResource(R.string.about_ridge_tagline), style = TextStyle(fontSize = 14.sp, lineHeight = 21.sp), color = Ridge.inkMuted)
             Text(stringResource(R.string.about_ridge_never), style = TextStyle(fontSize = 13.sp, lineHeight = 19.sp), color = Ridge.inkSubtle)
             RidgeSegmentedPills(

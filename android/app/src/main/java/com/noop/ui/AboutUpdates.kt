@@ -272,7 +272,7 @@ internal fun AboutProjectLink() {
     Column(
         Modifier.clickable(role = Role.Button) {
             try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RidgeReleaseNotes.PROJECT_URL)))
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RunnerReleaseNotes.RELEASES_URL) /* Fork (Rick) */))
             } catch (_: ActivityNotFoundException) {
             }
         }.padding(vertical = 4.dp),
