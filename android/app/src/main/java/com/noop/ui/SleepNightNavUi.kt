@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -146,6 +147,9 @@ internal fun NightNavHeader(
     onDeleteSession: (SleepSession) -> Unit = {},
     onAddNap: (Long, Long) -> Unit = { _, _ -> },
     onPickNightDate: ((LocalDate) -> Unit)? = null,
+    /** Fork (Rick): under Ridge the date row is hidden, which also hid the edit pencil. This draws only an
+     *  "Edit sleep times" / "Delete" row (the same editors and dialogs) in place of the whole header. */
+    ridgeCompact: Boolean = false,
 ) {
     val canGoOlder = offset < lastIndex
     val canGoNewer = offset > 0
@@ -472,13 +476,42 @@ internal fun NightNavHeader(
         )
     }
 
+    if (ridgeCompact) {
+        if (session != null) Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Ridge.space3, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.clip(RoundedCornerShape(Ridge.radiusSm)).clickable {
+                    val shown = SleepGroupEdit.groupWindow(heroGroup)
+                    sleepEditDraft = SleepTimeEditDraft(shown?.first ?: session.effectiveStartTs, shown?.second ?: session.endTs)
+                    showTimeChoice = true
+                }.padding(horizontal = Ridge.space3, vertical = Ridge.space2),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Filled.Edit, contentDescription = null, tint = Ridge.brand, modifier = Modifier.size(16.dp))
+                Text("Edit sleep times", style = RidgeType.bodySm.copy(fontWeight = FontWeight.SemiBold), color = Ridge.brand)
+            }
+            Row(
+                modifier = Modifier.clip(RoundedCornerShape(Ridge.radiusSm)).clickable { showDeleteConfirm = true }
+                    .padding(horizontal = Ridge.space3, vertical = Ridge.space2),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = Ridge.inkMuted, modifier = Modifier.size(16.dp))
+                Text("Delete", style = RidgeType.bodySm, color = Ridge.inkMuted)
+            }
+        }
+    }
     // #1311: nightLabel is now the calendar-aware label passed in (was nightRelativeLabel(offset)).
     val blockShape = RoundedCornerShape(Metrics.cornerSm)
     val clockParts = clock?.split(" · ", limit = 2)
     val dateLabel = clockParts?.getOrNull(0)
     val timeLabel = clockParts?.getOrNull(1)
 
-    Column(verticalArrangement = Arrangement.spacedBy(Metrics.space6)) {
+    if (!ridgeCompact) Column(verticalArrangement = Arrangement.spacedBy(Metrics.space6)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Metrics.selectorSpacing),

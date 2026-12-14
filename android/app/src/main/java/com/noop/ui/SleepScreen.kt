@@ -1336,9 +1336,10 @@ private fun Hero(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         // B2 testing (owner, 19 Nov): under Ridge the date row above Sleep stages is gone.
-        if (!LocalGlassCards.current) NightNavHeader(nightOffset, nightLabel, lastIndex, clock, onNavigate, session,
+        // Fork (Rick): under Ridge, the header's editors stay reachable as an "Edit sleep times" row.
+        NightNavHeader(nightOffset, nightLabel, lastIndex, clock, onNavigate, session,
             heroGroup = heroGroup, onUpdateTimes = onUpdateTimes, onDeleteSession = onDeleteSession,
-            onAddNap = onAddNap, onPickNightDate = onPickNightDate)
+            onAddNap = onAddNap, onPickNightDate = onPickNightDate, ridgeCompact = LocalGlassCards.current)
         // The night's clock window — when you fell asleep and when you woke — as its own clearly
         // labelled row. These were only ever in the nav-header's trailing caption, which truncates
         // between the two chevrons on a phone, so in practice the two times people look for first

@@ -48,7 +48,7 @@ object AppChangelog {
         // Fork (Rick): listed after the Ridge entry so first() stays Ridge's. What NOOP Runner adds, and how its numbers are worked out. Not a version bump, so the
         // sheet does not pop up by itself; it sits under the Ridge entry in Settings > What's new.
         Release(
-            version = "Runner build 41",
+            version = "Runner build 42",
             title = "NOOP Runner: running features and how they are calculated",
             date = "December 2026",
             items = listOf(
@@ -73,7 +73,7 @@ object AppChangelog {
                 "Shoe tracker. Several pairs, a default pair, a mileage limit, starting miles and retirement. Runs add their distance to the pair you pick. Settings > Shoes.",
                 "Health Connect. Workouts share their interval segments or track laps, and active calories, as well as distance and heart rate. GPS routes are not shared.",
                 "Each workout says how it was worked out. Workouts recorded in NOOP Runner list where their distance, calories and zones came from, in a How these numbers were worked out section.",
-                "Version and updates. The version in About ends in the NOOP Runner build number (for example 12.2.4-runner.41), and Check for updates compares it with the newest NOOP Runner build on GitHub rather than with the original NOOP.",
+                "Version and updates. The version in About ends in the NOOP Runner build number (for example 12.2.4-runner.42), and Check for updates compares it with the newest NOOP Runner build on GitHub rather than with the original NOOP.",
             ),
         ),
     )
