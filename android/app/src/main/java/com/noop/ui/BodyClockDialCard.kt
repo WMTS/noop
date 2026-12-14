@@ -26,6 +26,10 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import com.noop.R
 import com.noop.analytics.CircadianEngine
 import kotlin.math.cos
@@ -73,6 +77,9 @@ fun BodyClockDialCard(
     // DrawScope.
     val bedPainter = rememberVectorPainter(Icons.Filled.Bedtime)
     val dialLabel = uiString(R.string.l10n_body_clock_dial_card_body_clock_dial_03cdbc31)
+    // Fork (Rick): the dial names its hours, so the arcs can be read without knowing it is a 24-hour clock.
+    val textMeasurer = rememberTextMeasurer()
+    val hourLabelColour = Palette.textTertiary
 
     NoopCard(tint = hue) {
         Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
@@ -90,7 +97,7 @@ fun BodyClockDialCard(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(170.dp)
+                    .height(200.dp)
                     .semantics { contentDescription = dialLabel },
             ) {
                 val side = min(size.width, size.height)
@@ -127,6 +134,19 @@ fun BodyClockDialCard(
                         strokeWidth = if (isMidnight) 1.5.dp.toPx() else 1.dp.toPx(),
                     )
                     tick += 6.0
+                }
+                // Fork (Rick): 12 AM / 6 AM / 12 PM / 6 PM inside the ring, at the four ticks.
+                listOf(0.0 to "12 AM", 6.0 to "6 AM", 12.0 to "12 PM", 18.0 to "6 PM").forEach { (h, label) ->
+                    val a = Math.toRadians(hourAngleDegrees(h))
+                    val r = inner - 26.dp.toPx()
+                    val layout = textMeasurer.measure(label, TextStyle(fontSize = 11.sp, color = hourLabelColour))
+                    drawText(
+                        layout,
+                        topLeft = Offset(
+                            centre.x + (cos(a) * r).toFloat() - layout.size.width / 2f,
+                            centre.y + (sin(a) * r).toFloat() - layout.size.height / 2f,
+                        ),
+                    )
                 }
 
                 fun arc(
@@ -185,13 +205,23 @@ fun BodyClockDialCard(
                 }
             }
 
-            DialLegend(hue)
+            DialLegend(
+                hue,
+                lastNight = clockRange(actualBedHour, actualWakeHour),
+                bodyClock = clockRange(ideal.bedHour, ideal.wakeHour),
+            )
 
             Text(alignment, style = NoopType.title2, color = Palette.textPrimary)
 
             CircadianEngine.chronotype(estimate)?.let { c ->
                 Text(chronotypeText(c), style = NoopType.footnote, color = Palette.textTertiary)
             }
+            // Fork (Rick): one plain sentence on what the card is for.
+            Text(
+                "The solid arc is when you slept. The dotted arc is the window your body clock, worked out from your daily rhythm, prefers for a night that long. The closer they line up, the more restful the sleep tends to be.",
+                style = NoopType.footnote,
+                color = Palette.textTertiary,
+            )
         }
     }
 }
@@ -202,12 +232,24 @@ fun BodyClockDialCard(
  * stroke style as the arcs so the mapping cannot drift apart from the drawing. Twin of Apple `legend`.
  */
 @Composable
-private fun DialLegend(hue: androidx.compose.ui.graphics.Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        LegendItem(hue, dashed = false, label = uiString(R.string.l10n_body_clock_dial_card_last_night_6eaba4dd))
-        Spacer(Modifier.width(14.dp))
-        LegendItem(hue.copy(alpha = 0.55f), dashed = true, label = uiString(R.string.l10n_body_clock_dial_card_your_clock_1b91f5ee))
+private fun DialLegend(hue: androidx.compose.ui.graphics.Color, lastNight: String, bodyClock: String) {
+    // Fork (Rick): one row per arc, each with its own times, so the picture has numbers beside it.
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LegendItem(hue, dashed = false, label = "Last night  $lastNight")
+        LegendItem(hue.copy(alpha = 0.55f), dashed = true, label = "Body clock window  $bodyClock")
     }
+}
+
+/** Fork (Rick): "10:40 PM to 6:05 AM" from two fractional clock hours, in the phone's 12/24-hour style. */
+@Composable
+private fun clockRange(fromHour: Double, toHour: Double): String {
+    val is24 = android.text.format.DateFormat.is24HourFormat(androidx.compose.ui.platform.LocalContext.current)
+    val fmt = java.time.format.DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", java.util.Locale.getDefault())
+    fun t(h: Double): String {
+        val minutes = (((h % 24.0) + 24.0) % 24.0 * 60).roundToInt() % (24 * 60)
+        return java.time.LocalTime.of(minutes / 60, minutes % 60).format(fmt)
+    }
+    return "${t(fromHour)} to ${t(toHour)}"
 }
 
 @Composable
@@ -228,7 +270,7 @@ private fun LegendItem(colour: androidx.compose.ui.graphics.Color, dashed: Boole
             )
         }
         Spacer(Modifier.width(5.dp))
-        Text(label, style = NoopType.footnote, color = Palette.textTertiary)
+        Text(label, style = NoopType.subhead, color = Palette.textSecondary)
     }
 }
 
@@ -255,13 +297,14 @@ private fun alignmentText(offsetHours: Double): String {
     val minutes = (offsetHours * 60 / 5).roundToInt() * 5
     if (kotlin.math.abs(minutes) < 30) return uiString(R.string.l10n_body_clock_dial_card_in_sync_with_your_body_clock_4b5181c8)
     val absMinutes = kotlin.math.abs(minutes)
-    val amount = if (absMinutes >= 60) String.format(java.util.Locale.getDefault(), "%.1f h", absMinutes / 60.0) else "$absMinutes min"
+    // Fork (Rick): hours and minutes ("2 h 50 m"), not decimal hours.
+    val amount = if (absMinutes >= 60) "${absMinutes / 60} h" + (if (absMinutes % 60 != 0) " ${absMinutes % 60} m" else "") else "$absMinutes min"
     return if (minutes > 0) uiString(R.string.l10n_body_clock_dial_card_1_s_later_than_your_body_50b7d966, amount) else uiString(R.string.l10n_body_clock_dial_card_1_s_earlier_than_your_body_68877f50, amount)
 }
 
 @Composable
 private fun chronotypeText(c: CircadianEngine.Chronotype): String = when (c) {
-    CircadianEngine.Chronotype.MORNING -> uiString(R.string.l10n_body_clock_dial_card_morning_type_289dd7bf)
+    CircadianEngine.Chronotype.MORNING -> uiString(R.string.l10n_body_clock_dial_card_morning_type_289dd7bf) + ": your body clock runs early" // Fork (Rick)
     CircadianEngine.Chronotype.INTERMEDIATE -> uiString(R.string.l10n_body_clock_dial_card_intermediate_type_a7b6b74c)
-    CircadianEngine.Chronotype.EVENING -> uiString(R.string.l10n_body_clock_dial_card_evening_type_3e1ce111)
+    CircadianEngine.Chronotype.EVENING -> uiString(R.string.l10n_body_clock_dial_card_evening_type_3e1ce111) + ": your body clock runs late" // Fork (Rick)
 }
