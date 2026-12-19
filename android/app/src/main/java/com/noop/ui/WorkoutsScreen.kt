@@ -1428,7 +1428,7 @@ private fun SessionRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Cell(durationLabel(row.durationS), Modifier.weight(1f))
+        Cell(runAwareDuration(row), Modifier.weight(1f))
         Cell(
             row.avgHr?.toString() ?: "–",
             Modifier.weight(1.1f),
@@ -1582,7 +1582,7 @@ internal fun WorkoutDetailContent(vm: AppViewModel, row: WorkoutRow, showHeader:
             val unitSystem = UnitPrefs.distanceSystem(LocalContext.current)
             val stats = buildList {
                 // The pop-up carries the time span as its own tile (Main.dc.html "Time"); the page keeps its row below.
-                add("Duration" to durationLabel(row.durationS))
+                add("Duration" to runAwareDuration(row))
                 if (row.distanceM != null) add("Distance" to UnitFormatter.distanceFromKilometers(row.distanceM / 1000.0, unitSystem))
                 if (row.avgHr != null) add("Avg HR" to "${row.avgHr} bpm")
                 if (row.maxHr != null) add("Max HR" to "${row.maxHr} bpm")
@@ -1604,7 +1604,7 @@ internal fun WorkoutDetailContent(vm: AppViewModel, row: WorkoutRow, showHeader:
             }
         } else {
         DetailRow("Time", timeRangeLabel(row.startTs, row.endTs))
-        DetailRow("Duration", durationLabel(row.durationS))
+        DetailRow("Duration", runAwareDuration(row))
         if (row.avgHr != null) DetailRow("Avg HR", "${row.avgHr} bpm")
         if (row.maxHr != null) DetailRow("Max HR", "${row.maxHr} bpm")
         if (row.energyKcal != null) DetailRow("Calories", "${grouped(row.energyKcal)} kcal")
@@ -2437,7 +2437,14 @@ private fun ManualWorkoutDialog(
                     TimelineTile("Duration", durationMin.ifBlank { "–" } + " min", Modifier.weight(1f))
                 }
 
-                // No distance / HR / calories entry — the user does not enter these (board parity).
+                // No HR / calories entry (board parity). Fork (Rick): distance IS entered for runs and walks,
+                // so a treadmill distance can be typed after the run.
+                if (com.noop.analytics.WorkoutSport.ON_FOOT_SPORTS.any { it.equals(sport.trim(), ignoreCase = true) } ||
+                    sport.trim().equals("Track running", ignoreCase = true) ||
+                    sport.trim().equals("Trail running", ignoreCase = true)
+                ) {
+                    DialogField("Distance ($distUnit, optional)", distance, onChange = { distance = it }, numeric = true)
+                }
 
                 if (built == null) {
                     Text(
@@ -2991,6 +2998,13 @@ private fun timeLabel(ts: Long): String = timeFmt.format(Instant.ofEpochSecond(t
 /** Session span "HH:mm–HH:mm"; start-only when the end isn't after the start (#157). */
 private fun timeRangeLabel(startTs: Long, endTs: Long): String =
     if (endTs > startTs) "${timeLabel(startTs)} - ${timeLabel(endTs)}" else timeLabel(startTs)
+
+/** Fork (Rick): runs show their time to the hundredth ("19:04.37"); everything else keeps "19m". */
+private fun runAwareDuration(row: WorkoutRow): String {
+    val s = row.durationS
+    return if (s != null && s > 0.0 && com.noop.intervals.RunClock.isRun(row.sport)) com.noop.intervals.RunClock.format(s)
+    else durationLabel(s)
+}
 
 private fun durationLabel(s: Double?): String {
     if (s == null || s <= 0.0) return "–"

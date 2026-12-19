@@ -462,6 +462,11 @@ fun LiveScreen(viewModel: AppViewModel, onManageDevices: () -> Unit = {}) {
                         viewModel.endWorkout()
                     },
                     onDismiss = { confirmingEnd = false },
+                    extra = {
+                        // Fork: lap count on an indoor track, typed distance on a treadmill.
+                        IndoorEndAdjust(workoutStartMs = w.startMs)
+                        TreadmillEndEntry(workoutStartMs = w.startMs, sport = w.sport.name, gpsEnabled = w.gpsEnabled)
+                    },
                 )
             }
         } else {

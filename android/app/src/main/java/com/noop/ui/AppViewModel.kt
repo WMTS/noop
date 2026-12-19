@@ -1952,7 +1952,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val track = if (w.gpsEnabled) GpsSession.stop() else w.track
         // Fork: GPS distance is smoothed; an indoor track run's distance is its laps x lap length.
         val distanceM = if (w.gpsEnabled) com.noop.intervals.RunDistance.meters(track)
-            else com.noop.intervals.IndoorLapSession.finish(appContext, w.startMs) ?: w.distanceM
+            else com.noop.intervals.IndoorLapSession.finish(appContext, w.startMs)
+                ?: com.noop.intervals.TreadmillEntry.take(w.startMs) // Fork: distance typed at End (treadmill)
+                ?: w.distanceM
         // If we promoted the foreground service ONLY to keep GPS tracking alive (the user hasn't opted
         // into the background connection), drop it now the route is finished — otherwise a lingering
         // "Connected" notification would outlive the workout. With background-connection on, leave it
@@ -2482,8 +2484,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (scaled > 0) scaled else null
     }
 
+    private fun forkRecostOnDistanceEdit(row: WorkoutRow, old: WorkoutRow?): WorkoutRow {
+        if (old == null || row.distanceM == old.distanceM || row.startTs != old.startTs) return row
+        val dur = row.durationS ?: return row
+        val est = runCatching {
+            com.noop.intervals.RunCalories.estimate(
+                sport = row.sport,
+                distanceM = row.distanceM,
+                durationS = dur,
+                weightKg = profileStore.weightKg,
+                splits = com.noop.intervals.IntervalSplitStore.load(appContext, row.startTs)?.splits.orEmpty(),
+                climbM = com.noop.intervals.ElevationStore.load(appContext, row.startTs)?.gainM ?: 0.0,
+            )
+        }.getOrNull() ?: return row
+        return row.copy(energyKcal = est.grossKcal)
+    }
+
     /** Save a retroactive / edited manual workout, then reload. [replacing] is the original on edit. */
-    fun saveManualWorkout(row: WorkoutRow, replacing: WorkoutRow? = null) {
+    fun saveManualWorkout(rowIn: WorkoutRow, replacing: WorkoutRow? = null) {
+        // Fork (Rick): a run or walk whose distance changed in the edit sheet (e.g. a treadmill distance
+        // typed afterwards) gets its calories re-costed from distance + time, like a live run.
+        val row = forkRecostOnDistanceEdit(rowIn, replacing)
         viewModelScope.launch {
             runCatching { repository.saveManualWorkout(row, replacing) }
             // Fork: an edited run keeps its shoe, with the new start and distance (e.g. a treadmill

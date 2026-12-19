@@ -403,6 +403,16 @@ class WorkoutEditingTest {
         assertEquals(13.5, merged.strain!!, 1e-9) // carried over
     }
 
+    /** Fork (Rick): an edit that leaves start and end alone keeps the recorded active time to the ms. */
+    @Test
+    fun preservingCaptured_keepsExactTimeWhenSpanUnchanged() {
+        val old = row("my-whoop", 100, 3700, "Running", "manual").copy(durationS = 3544.37)
+        val sameSpan = row("my-whoop", 100, 3700, "Treadmill run", "manual").copy(distanceM = 8000.0)
+        assertEquals(3544.37, WorkoutEditing.preservingCaptured(sameSpan, old).durationS!!, 0.0)
+        val moved = row("my-whoop", 100, 3760, "Running", "manual")
+        assertEquals(3660.0, WorkoutEditing.preservingCaptured(moved, old).durationS!!, 0.0)
+    }
+
     @Test
     fun preservingCaptured_noOpForFreshAdd() {
         val rebuilt = row("my-whoop", 100, 3700, "Running", "manual", avgHr = 140)

@@ -16,6 +16,7 @@ import com.noop.R
 internal fun EndWorkoutConfirmationDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    extra: @Composable () -> Unit = {}, // Fork: lap count / treadmill distance entry
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -28,11 +29,14 @@ internal fun EndWorkoutConfirmationDialog(
             )
         },
         text = {
-            Text(
-                uiString(R.string.l10n_live_workout_screen_this_stops_recording_and_saves_what_3e17a23e),
-                style = NoopType.subhead,
-                color = Palette.textSecondary,
-            )
+            androidx.compose.foundation.layout.Column {
+                Text(
+                    uiString(R.string.l10n_live_workout_screen_this_stops_recording_and_saves_what_3e17a23e),
+                    style = NoopType.subhead,
+                    color = Palette.textSecondary,
+                )
+                extra()
+            }
         },
         confirmButton = {
             TextButton(onClick = onConfirm) {

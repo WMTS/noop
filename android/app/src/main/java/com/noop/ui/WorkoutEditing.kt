@@ -357,6 +357,9 @@ object WorkoutEditing {
             // (#1058) is a captured field the sheet never exposes, so it is restored from `old` like
             // the rest. Twin of Swift WorkoutSource.preservingCaptured.
             steps = old.steps,
+            // Fork (Rick): keep the recorded active time (milliseconds, paused time left out) when the
+            // start and end are unchanged, so fixing the sport or distance does not reset a run's time.
+            durationS = if (row.startTs == old.startTs && row.endTs == old.endTs && old.durationS != null) old.durationS else row.durationS,
         )
     }
 

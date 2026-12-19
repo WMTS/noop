@@ -294,6 +294,8 @@ fun LiveWorkoutScreen(vm: AppViewModel, onClose: () -> Unit) {
                     )
                     // Fork: on an indoor track run, confirm or fix the lap count before saving.
                     IndoorEndAdjust(workoutStartMs = w.startMs)
+                    // Fork: on a treadmill (no GPS, no track), type the distance the machine shows.
+                    TreadmillEndEntry(workoutStartMs = w.startMs, sport = w.sport.name, gpsEnabled = w.gpsEnabled)
                 }
             },
             confirmButton = {

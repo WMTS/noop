@@ -664,6 +664,13 @@ fun WorkoutStartSection(vm: AppViewModel, onAdd: () -> Unit) {
                 vm.endWorkout()
             },
             onDismiss = { confirmingEnd = false },
+            extra = {
+                // Fork: lap count on an indoor track, typed distance on a treadmill.
+                activeWorkout?.let { aw ->
+                    IndoorEndAdjust(workoutStartMs = aw.startMs)
+                    TreadmillEndEntry(workoutStartMs = aw.startMs, sport = aw.sport.name, gpsEnabled = aw.gpsEnabled)
+                }
+            },
         )
     }
 }

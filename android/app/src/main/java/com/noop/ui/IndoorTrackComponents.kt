@@ -413,6 +413,45 @@ internal fun IndoorEndAdjust(workoutStartMs: Long) {
     }
 }
 
+/**
+ * On the End prompt for a run or walk with no GPS and no indoor track (a treadmill): type the distance
+ * the machine shows. Fork (Rick). Left blank, the run saves with no distance, as before.
+ */
+@Composable
+internal fun TreadmillEndEntry(workoutStartMs: Long, sport: String, gpsEnabled: Boolean) {
+    val context = LocalContext.current
+    val laps by IndoorLapSession.state.collectAsState()
+    val hasTrack = laps.active && laps.workoutStartMs == workoutStartMs
+    if (!com.noop.intervals.TreadmillEntry.applies(sport, gpsEnabled, hasTrack)) return
+    val imperial = UnitPrefs.distanceSystem(context) == UnitSystem.IMPERIAL
+    var text by remember(workoutStartMs) { mutableStateOf("") }
+    val parsed = com.noop.intervals.TreadmillEntry.parseMeters(text, imperial)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 12.dp)) {
+        Text("Distance from the treadmill", style = NoopType.headline, color = Palette.textPrimary)
+        OutlinedTextField(
+            value = text,
+            onValueChange = { v ->
+                text = v.filter { it.isDigit() || it == '.' || it == ',' }.take(6)
+                com.noop.intervals.TreadmillEntry.set(
+                    workoutStartMs, com.noop.intervals.TreadmillEntry.parseMeters(text, imperial),
+                )
+            },
+            placeholder = { Text("0.00") },
+            trailingIcon = { Text(if (imperial) "mi" else "km", color = Palette.textSecondary) },
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Palette.textPrimary),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.width(180.dp),
+        )
+        Text(
+            if (text.isNotBlank() && parsed == null) "That doesn't look like a distance."
+            else "Optional. You can also add it later with Edit on the workout.",
+            style = NoopType.footnote,
+            color = if (text.isNotBlank() && parsed == null) Palette.statusCritical else Palette.textTertiary,
+        )
+    }
+}
+
 // MARK: - Saved workout
 
 /** Lap count, track, fastest and average lap, and each lap's time. */
@@ -474,7 +513,7 @@ internal fun IndoorLapsSection(
             val avg = r.lapMs.average().toLong()
             val fastest = r.lapMs.min()
             Text(
-                "Fastest ${IndoorLaps.clock(fastest)} · average ${IndoorLaps.clock(avg)}",
+                "Fastest ${com.noop.intervals.RunClock.formatMs(fastest)} · average ${com.noop.intervals.RunClock.formatMs(avg)}",
                 style = NoopType.footnote, color = Palette.textTertiary,
             )
             // Fork (Rick): one row per timed lap (time, pace, average heart rate), with a split row each mile.
@@ -492,7 +531,7 @@ internal fun IndoorLapsSection(
             LapCells("Lap", "Time", "Pace", "HR", Palette.textTertiary, bold = true)
             r.lapMs.forEachIndexed { i, ms ->
                 LapCells(
-                    "${i + 1}", IndoorLaps.clock(ms), paceOf(ms, 1), hrText(hrs.getOrNull(i)),
+                    "${i + 1}", com.noop.intervals.RunClock.formatMs(ms), paceOf(ms, 1), hrText(hrs.getOrNull(i)),
                     if (ms == fastest) Palette.accent else Palette.textSecondary,
                 )
                 if (perMile != null && (i + 1) % perMile == 0) {
@@ -500,7 +539,7 @@ internal fun IndoorLapsSection(
                     val mileMs = r.lapMs.subList(from, i + 1).sum()
                     val mileHr = hrs.drop(from).take(perMile).filterNotNull().takeIf { it.isNotEmpty() }?.average()?.toInt()
                     LapCells(
-                        "Mile ${(i + 1) / perMile}", IndoorLaps.clock(mileMs), paceOf(mileMs, perMile), hrText(mileHr),
+                        "Mile ${(i + 1) / perMile}", com.noop.intervals.RunClock.formatMs(mileMs), paceOf(mileMs, perMile), hrText(mileHr),
                         Palette.textPrimary, bold = true,
                     )
                 }
