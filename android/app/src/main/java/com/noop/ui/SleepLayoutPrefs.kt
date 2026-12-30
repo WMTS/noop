@@ -51,6 +51,10 @@ enum class SleepSection(val raw: String, val title: String) {
     companion object {
         fun fromRaw(raw: String?): SleepSection? = entries.firstOrNull { it.raw == raw }
 
+        /** Fork (Rick): the order the page draws. Under Ridge, last night ([STAGES]) always leads, right under the score. */
+        fun pageOrder(saved: List<SleepSection>, ridge: Boolean): List<SleepSection> =
+            if (ridge) listOf(STAGES) + saved.filter { it != STAGES } else saved
+
         /**
          * Sections the owner took off the Sleep page: Sleep marks and Night detail (19 Nov, B2-4b-4), the Sleep-debt ledger
          * and Stages vs typical (25 Nov, RS-1-2: the debt chart and the stage cards already show both). Kept as enum cases so

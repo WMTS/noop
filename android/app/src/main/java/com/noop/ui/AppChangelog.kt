@@ -48,7 +48,7 @@ object AppChangelog {
         // Fork (Rick): listed after the Ridge entry so first() stays Ridge's. What NOOP Runner adds, and how its numbers are worked out. Not a version bump, so the
         // sheet does not pop up by itself; it sits under the Ridge entry in Settings > What's new.
         Release(
-            version = "Runner build 44",
+            version = "Runner build 45",
             title = "NOOP Runner: running features and how they are calculated",
             date = "December 2026",
             items = listOf(
@@ -62,6 +62,7 @@ object AppChangelog {
                 "Strava. Settings > Strava connects your own Strava account: paste the Client ID and Client Secret of a Strava API app (yours, or a friend's that allows 10 athletes; Strava requires a subscription for whoever creates it), tap Connect and approve. Workouts then upload when you press End, as a TCX file with heart rate, laps and the route, and an upload that fails for lack of signal retries later. Choose which workout types go, and whether to keep them off followers' feeds; Strava does not let apps make an activity private, so your Strava privacy setting applies. Keys and sign-in stay encrypted on your phone and carry over through updates.",
                 "Send to Strava and Export TCX. Every saved workout has both buttons, so older runs can go too, and the TCX file also works with Strava's website upload, Garmin Connect and others.",
                 "Chest strap for workouts. Pair any Bluetooth chest strap (Polar H10, H9, H7, Verity Sense, Garmin HRM, Wahoo TICKR and others) in Devices, pick it in Settings > Chest strap for workouts, and it connects only during workouts while your WHOOP stays connected for sleep and recovery. While the strap is sending, the workout's heart rate, HR alert and interval splits use it; if it drops out for 5 seconds the WHOOP takes over. Test connection checks it before a run.",
+                "Sleep page order. Right under the Sleep score: when you fell asleep, when you woke and your total sleep, then the sleep stages. Sleep debt, Hours vs Needed, Tonight and the rest follow.",
                 "Start workout on Today. A Start workout card sits right under the score rings (hidden while a workout is running), and the Sleep ring shows the same score as the Sleep tab.",
                 "Readiness in the score card and this week. The Readiness scale (Depleted to Push) and its one-line read sit under the rings in the score card, so the level shows once, and Today lists your workouts from Sunday to Saturday.",
                 "Night ends when you get up. If your strap counts steps, the night stops at the first walk after which your heart rate never settles back to sleeping levels, so sitting up with coffee is not counted as sleep.",

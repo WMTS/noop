@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -68,14 +69,14 @@ import com.noop.analytics.ClockFormat
  * combined into one TalkBack element. Mirrors iOS SleepView.sleepWindowRow (PR #289).
  */
 @Composable
-internal fun SleepWindowRow(onsetTs: Long, wakeTs: Long) {
+internal fun SleepWindowRow(onsetTs: Long, wakeTs: Long, totalAsleepMin: Double? = null) {
     // #1821: the reader's chosen clock. Read here rather than threaded, because this is a composable and
     // LocalContext is the idiomatic source; the label helpers stay pure.
     val is24h = ClockPrefs.uses24Hour(LocalContext.current)
     val asleep = clockTimeLabel(onsetTs, is24h)
     val woke = clockTimeLabel(wakeTs, is24h)
     if (ridgeShell) {
-        RidgeSleepWindowRow(asleep, woke)
+        RidgeSleepWindowRow(asleep, woke, totalAsleepMin?.let(::durationText))
         return
     }
     // A frosted Rest-tinted card (was a flat surfaceRaised block) so the window row sits in the
@@ -648,21 +649,41 @@ internal fun NightNavHeader(
  * times in Playfair at the same 22 sp the row used before. One TalkBack element, as before.
  */
 @Composable
-private fun RidgeSleepWindowRow(asleep: String, woke: String) {
-    val a11y = uiString(R.string.l10n_sleep_screen_fell_asleep_at_asleep_woke_at_80465b2d, asleep, woke)
+private fun RidgeSleepWindowRow(asleep: String, woke: String, total: String?) {
+    val window = uiString(R.string.l10n_sleep_screen_fell_asleep_at_asleep_woke_at_80465b2d, asleep, woke)
+    val a11y = if (total != null) "$window. Total sleep $total" else window
     com.noop.ui.ridge.GlassCard(
         Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = a11y },
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RidgeSleepTime(Icons.Filled.Bedtime, uiString(R.string.l10n_sleep_screen_asleep_b9692bbe), asleep)
-            Spacer(Modifier.width(Ridge.space4))
-            Box(Modifier.height(34.dp).width(1.dp).background(Ridge.glassStroke))
-            Spacer(Modifier.width(Ridge.space4))
-            RidgeSleepTime(Icons.Filled.WbSunny, uiString(R.string.l10n_sleep_screen_woke_cfbb59a8), woke)
-            Spacer(Modifier.weight(1f))
+        // Fork (Rick): Asleep, Woke and Total sleep answer the page's first questions together. Three across when the
+        // card is wide (unfolded); on a narrow screen the total takes its own line so no time is cut off.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 440.dp
+            Column(verticalArrangement = Arrangement.spacedBy(Ridge.space3)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RidgeSleepTime(Icons.Filled.Bedtime, uiString(R.string.l10n_sleep_screen_asleep_b9692bbe), asleep)
+                    RidgeSleepTimeDivider()
+                    RidgeSleepTime(Icons.Filled.WbSunny, uiString(R.string.l10n_sleep_screen_woke_cfbb59a8), woke)
+                    if (wide && total != null) {
+                        RidgeSleepTimeDivider()
+                        RidgeSleepTime(Icons.Filled.Schedule, "Total sleep", total)
+                    }
+                }
+                if (!wide && total != null) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Ridge.glassStroke))
+                    RidgeSleepTime(Icons.Filled.Schedule, "Total sleep", total)
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun RidgeSleepTimeDivider() {
+    Spacer(Modifier.width(Ridge.space4))
+    Box(Modifier.height(34.dp).width(1.dp).background(Ridge.glassStroke))
+    Spacer(Modifier.width(Ridge.space4))
 }
 
 @Composable

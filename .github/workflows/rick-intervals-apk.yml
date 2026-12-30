@@ -51,7 +51,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew assembleFullDebug testFullDebugUnitTest --tests 'com.noop.intervals.*' --continue 2>&1 | tee build.log
+          ./gradlew assembleFullDebug testFullDebugUnitTest --tests 'com.noop.intervals.*' --tests 'com.noop.ui.SleepSection*' --tests 'com.noop.ui.SleepLayoutPrefsTest' --continue 2>&1 | tee build.log
       - name: Publish rolling release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -112,8 +112,14 @@ fun LazyItemScope.SleepReorderableSection(
     listState: LazyListState,
     drag: SleepSectionDragState,
     onDrop: () -> Unit,
+    /** Fork (Rick): false draws the section in place with no hold-to-drag (a pinned section). */
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    if (!enabled) {
+        Box(Modifier.fillMaxWidth()) { content() }
+        return
+    }
     val isDragging = drag.key == itemKey
     val haptics = LocalHapticFeedback.current
     // Drop SETTLE: on release the lifted card is usually mid-air between slots; the residual offset animates

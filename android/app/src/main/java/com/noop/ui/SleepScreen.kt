@@ -620,6 +620,10 @@ fun SleepScreen(
                 if (com.noop.metrics.MetricsV2.on(com.noop.metrics.V2Change.SLEEP_SCORE)) {
                     item { RidgeSleepScoreCardHost(vm, night?.dayKey ?: days.lastOrNull()?.day, days, onOpenScoringGuide) }
                 }
+            }
+            // Fork (Rick): last night (times, total, stages) comes right after the score, so the debt, Hours vs Needed
+            // and Tonight cards are declared here and drawn after the Stages section below.
+            fun ridgeAfterNightCards() {
                 // F-02: the per-night debt chart, from the same per-day debt the tab's debt figures use.
                 tilesModel?.let { m ->
                     val lastDay = days.lastOrNull()?.day?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
@@ -683,7 +687,8 @@ fun SleepScreen(
                     )
                     RidgeTonightCard(wake, alarmOn, is24h, onOpenAlarms, bedtime, wakes.size)
                 }
-            } else item {
+            }
+            if (!ridgeShell) item {
                 RestHero(
                     // The DISPLAYED night's score (keyed by its wake-day), so the hero tracks the
                     // ◀/▶-navigated night instead of freezing on the full-history latest. When no night
@@ -722,14 +727,17 @@ fun SleepScreen(
             val persistSleepOrder = { SleepLayoutPrefs.setOrder(context, sleepSectionOrder) }
             // RS-1-2: Ridge has no Customize entry any more, so a section hidden earlier could never be shown again; under
             // Ridge every section on the page draws (the saved order still applies).
-            sleepSectionOrder.filterNot { (!ridgeShell && it in hiddenSections) || it in SleepSection.removedFromPage }.forEach { section ->
+            // Fork (Rick): under Ridge, Stages is pinned first, whatever the saved order says.
+            SleepSection.pageOrder(sleepSectionOrder, ridgeShell)
+                .filterNot { (!ridgeShell && it in hiddenSections) || it in SleepSection.removedFromPage }.forEach { section ->
               val k = SLEEP_SECTION_KEY_PREFIX + section.raw
               when (section) {
                 // B2-4b-4 (owner, 19 Nov): Sleep marks and Night detail are off the page. They stay in the enum so saved
                 // layouts decode, and both cards still live on the Today host.
                 SleepSection.SLEEP_MARKS, SleepSection.NIGHT_DETAIL -> Unit
-                SleepSection.STAGES -> item(key = k) {
-                    SleepReorderableSection(k, sleepListState, sleepSectionDrag, persistSleepOrder) {
+                // Fork (Rick): pinned under Ridge, so its key carries no section prefix (never a drop target) and it can't be lifted.
+                SleepSection.STAGES -> item(key = if (ridgeShell) "ridgeLastNight" else k) {
+                    SleepReorderableSection(k, sleepListState, sleepSectionDrag, persistSleepOrder, enabled = !ridgeShell) {
                     Column {
                     Spacer(Modifier.height(Metrics.selectorTopUp))
                     if (ridgeShell) undoBanner?.invoke()
@@ -966,6 +974,7 @@ fun SleepScreen(
                     }
                 }
               }
+              if (ridgeShell && section == SleepSection.STAGES) ridgeAfterNightCards()
             }
         }
     }
@@ -1337,9 +1346,14 @@ private fun Hero(
     Column(verticalArrangement = Arrangement.spacedBy(Metrics.gap)) {
         // B2 testing (owner, 19 Nov): under Ridge the date row above Sleep stages is gone.
         // Fork (Rick): under Ridge, the header's editors stay reachable as an "Edit sleep times" row.
-        NightNavHeader(nightOffset, nightLabel, lastIndex, clock, onNavigate, session,
-            heroGroup = heroGroup, onUpdateTimes = onUpdateTimes, onDeleteSession = onDeleteSession,
-            onAddNap = onAddNap, onPickNightDate = onPickNightDate, ridgeCompact = LocalGlassCards.current)
+        // That row sits under the times card, so the times and total read first.
+        val compactHeader = LocalGlassCards.current
+        val navHeader: @Composable () -> Unit = {
+            NightNavHeader(nightOffset, nightLabel, lastIndex, clock, onNavigate, session,
+                heroGroup = heroGroup, onUpdateTimes = onUpdateTimes, onDeleteSession = onDeleteSession,
+                onAddNap = onAddNap, onPickNightDate = onPickNightDate, ridgeCompact = compactHeader)
+        }
+        if (!compactHeader) navHeader()
         // The night's clock window — when you fell asleep and when you woke — as its own clearly
         // labelled row. These were only ever in the nav-header's trailing caption, which truncates
         // between the two chevrons on a phone, so in practice the two times people look for first
@@ -1347,7 +1361,11 @@ private fun Hero(
         // stub, where it's the only thing the hero can say). Mirrors iOS SleepView.sleepWindowRow.
         // #345: the row shows the WHOLE night's window — on a split night the session (edit anchor)
         // ends mid-night and its endTs contradicted the header pill two lines above.
-        session?.let { SleepWindowRow(windowOnsetTs ?: it.effectiveStartTs, windowWakeTs ?: it.endTs) }
+        // Fork (Rick): the total is the same asleep figure the Sleep stages card prints.
+        session?.let {
+            SleepWindowRow(windowOnsetTs ?: it.effectiveStartTs, windowWakeTs ?: it.endTs, totalAsleepMin = display?.stages?.asleep)
+        }
+        if (compactHeader) navHeader()
         if (display == null) {
             // Honest fallback: this night recorded no usable stage data — never silently
             // substitute another night's hypnogram. (#160)

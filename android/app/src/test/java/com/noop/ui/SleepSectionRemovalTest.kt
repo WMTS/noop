@@ -48,4 +48,14 @@ class SleepSectionRemovalTest {
         // And the page filters the removed ones back out at render time.
         assertTrue(decoded.filterNot { it in SleepSection.removedFromPage }.none { it == SleepSection.SLEEP_MARKS || it == SleepSection.NIGHT_DETAIL })
     }
+
+    @Test
+    fun lastNightLeadsThePageUnderRidgeWhateverTheSavedOrder() {
+        val saved = listOf(SleepSection.CONSISTENCY, SleepSection.BODY_CLOCK, SleepSection.STAGES, SleepSection.ASLEEP_DURATION)
+        assertEquals(
+            listOf(SleepSection.STAGES, SleepSection.CONSISTENCY, SleepSection.BODY_CLOCK, SleepSection.ASLEEP_DURATION),
+            SleepSection.pageOrder(saved, ridge = true),
+        )
+        assertEquals(saved, SleepSection.pageOrder(saved, ridge = false))
+    }
 }
