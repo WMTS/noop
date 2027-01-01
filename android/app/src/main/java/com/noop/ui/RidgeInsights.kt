@@ -49,6 +49,8 @@ internal fun RidgeInsightsHeader(mode: InsightsMode, onMode: (InsightsMode) -> U
             onSelect = { if (it != mode) onMode(it) },
             label = { labels.getValue(it) },
             fill = true,
+            // Fork (Rick): tighter sides, so "Intelligence" is not cut off on a narrow phone.
+            itemPadding = Ridge.space2,
         )
     }
 }

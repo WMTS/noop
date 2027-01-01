@@ -431,6 +431,8 @@ title = if (ridgeHeader != null) null else stringResource(R.string.nav_explore),
                 item { Text(rangeCaption(series, windowed, range, effectiveRange, true), style = TRN_LEGEND, color = Ridge.stateLow) }
             }
             item { RidgeExploreChartCard(ridgeUi.chart) }
+            // Fork (Rick): HRV through the day, a week of days laid over each other.
+            if (selected.key == "hrv") item(key = "runnerHourlyHrv") { RunnerHourlyHrvCard(vm, ridgeUi.chart.accent) }
             item { RidgeExploreDeltaCard(effectiveRange.windowName, ridgeUi.deltaText, ridgeUi.deltaGood) }
             ridgeUi.bandText?.let { t -> item { Text(t, style = TRN_LEGEND, color = Ridge.inkSubtle, modifier = Modifier.padding(horizontal = 4.dp)) } }
             ridgeUi.aboutRes?.let { r -> item { RidgeAboutCard(stringResource(R.string.explore_ridge_what), stringResource(r)) } }
