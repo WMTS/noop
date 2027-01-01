@@ -51,7 +51,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
@@ -447,23 +446,15 @@ internal fun SynthesisBandSlider(
             drawCircle(color = Ridge.bg100, radius = knobR, center = Offset(x, cy))
             drawCircle(color = thumb, radius = knobR - 3.dp.toPx(), center = Offset(x, cy))
         }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            words.forEachIndexed { i, word ->
-                Text(
-                    word,
-                    style = if (i == activeBand) RidgeType.bodySm.copy(fontWeight = FontWeight.Bold, fontSize = activeWordSize, lineHeight = activeWordSize * 1.2f) else RidgeType.bodySm,
-                    color = if (i == activeBand) thumb else Ridge.inkSubtle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = when (i) {
-                        0 -> androidx.compose.ui.text.style.TextAlign.Start
-                        words.lastIndex -> androidx.compose.ui.text.style.TextAlign.End
-                        else -> androidx.compose.ui.text.style.TextAlign.Center
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
+        // Fork (Rick): words are never cut short; a small screen shows the lit word and the two nearest it.
+        BandWordsRow(
+            words = words,
+            active = activeBand,
+            activeStyle = RidgeType.bodySm.copy(fontWeight = FontWeight.Bold, fontSize = activeWordSize, lineHeight = activeWordSize * 1.2f),
+            activeColor = thumb,
+            style = RidgeType.bodySm,
+            color = Ridge.inkSubtle,
+        )
     }
 }
 
